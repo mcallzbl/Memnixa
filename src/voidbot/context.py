@@ -11,6 +11,7 @@ from voidbot.config import AppConfig
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.runtime_env import (
     detect_host_name,
+    detect_runtime_execution,
     detect_shell_name,
     resolve_entrypoint_path,
     resolve_python_executable,
@@ -82,8 +83,15 @@ class ContextBuilder:
         entrypoint_path = (
             inbound.entrypoint_path or resolve_entrypoint_path() or "(unknown)"
         )
+        execution = detect_runtime_execution(
+            entrypoint_path=entrypoint_path,
+            python_executable=python_executable,
+        )
         launch_cwd = inbound.launch_cwd or str(Path.cwd().resolve())
         channel = inbound.channel or "unknown"
+        capabilities = (
+            ", ".join(inbound.capabilities) if inbound.capabilities else "none"
+        )
         source_mode = inbound.source_mode or "unknown"
         return (
             "## Runtime Environment\n"
@@ -94,9 +102,12 @@ class ContextBuilder:
             f"Python: {platform.python_implementation()} {platform.python_version()}\n"
             f"Python Executable: {python_executable}\n"
             f"Entrypoint: {entrypoint_path}\n"
+            f"Runtime Mode: {execution.runtime_mode}\n"
+            f"Install Mode: {execution.install_mode}\n"
             f"Launch CWD: {launch_cwd}\n"
             f"Workspace: {self.config.workspace}\n"
             f"Channel: {channel}\n"
+            f"Capabilities: {capabilities}\n"
             f"Source Mode: {source_mode}\n"
             f"Session ID: {inbound.session_id}\n"
             f"Run ID: {inbound.run_id}\n"

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import threading
 from typing import Any
 
 from voidbot.agent import AgentRuntime
 from voidbot.channels.base import BaseChannel, InboundChannelMessage
+from voidbot.channels.typing import create_reply_indicator_callbacks
 from voidbot.config import ChannelsConfig
 from voidbot.gateway.messages import InboundMessageContext
 
@@ -74,23 +76,127 @@ class ChannelManager:
             received_at=message.received_at,
             source_mode="channel",
             channel=message.channel,
+            capabilities=channel.capabilities,
         )
-        result = await asyncio.to_thread(self.runtime.run_turn, inbound)
-        reply = result.reply.strip()
-        if not reply:
-            return
+        self._update_runtime_metadata(inbound)
+        reply_indicator = create_reply_indicator_callbacks(
+            start=lambda: self._start_replying_indicator(channel, message, inbound),
+            stop=lambda: self._stop_replying_indicator(channel, message, inbound),
+            on_start_error=lambda exc: LOGGER.warning(
+                "Reply indicator start failed for %s/%s: %s",
+                message.channel,
+                message.session_id,
+                exc,
+            ),
+            on_stop_error=lambda exc: LOGGER.warning(
+                "Reply indicator stop failed for %s/%s: %s",
+                message.channel,
+                message.session_id,
+                exc,
+            ),
+        )
+        await reply_indicator.on_reply_start()
+        try:
+            loop = asyncio.get_running_loop()
+            with ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="voidbot-channel-turn",
+            ) as executor:
+                result = await loop.run_in_executor(
+                    executor,
+                    self.runtime.run_turn,
+                    inbound,
+                )
+            reply = result.reply.strip()
+            if not reply:
+                return
 
-        await channel.send_text(
-            message.reply_target,
-            reply,
-            reply_target_type=message.reply_target_type,
-            metadata={
-                "message_id": message.message_id,
-                "iterations": result.iterations,
-                "tool_events": result.tool_events,
-                **message.metadata,
-            },
+            await channel.send_text(
+                message.reply_target,
+                reply,
+                reply_target_type=message.reply_target_type,
+                metadata={
+                    "message_id": message.message_id,
+                    "iterations": result.iterations,
+                    "tool_events": result.tool_events,
+                    **message.metadata,
+                },
+            )
+        finally:
+            if reply_indicator.on_idle:
+                await reply_indicator.on_idle()
+
+    async def _start_replying_indicator(
+        self,
+        channel: BaseChannel,
+        message: InboundChannelMessage,
+        inbound: InboundMessageContext,
+    ) -> None:
+        self._set_runtime_status(
+            inbound.session_id,
+            status="replying",
+            run_id=inbound.run_id,
+            source_mode=inbound.source_mode,
+            channel=inbound.channel,
         )
+        await channel.start_replying_indicator(message)
+
+    async def _stop_replying_indicator(
+        self,
+        channel: BaseChannel,
+        message: InboundChannelMessage,
+        inbound: InboundMessageContext,
+    ) -> None:
+        try:
+            await channel.stop_replying_indicator(message)
+        finally:
+            self._set_runtime_status(
+                inbound.session_id,
+                status="idle",
+                run_id=None,
+                source_mode=inbound.source_mode,
+                channel=inbound.channel,
+            )
+
+    def _set_runtime_status(
+        self,
+        session_id: str,
+        *,
+        status: str,
+        run_id: str | None,
+        source_mode: str | None,
+        channel: str | None,
+    ) -> None:
+        session_store = getattr(self.runtime, "session", None)
+        if session_store is None:
+            return
+        updater = getattr(session_store, "update_runtime_status", None)
+        if updater is None:
+            return
+        updater(
+            session_id,
+            status=status,
+            run_id=run_id,
+            source_mode=source_mode,
+            channel=channel,
+        )
+
+    def _update_runtime_metadata(self, inbound: InboundMessageContext) -> None:
+        session_store = getattr(self.runtime, "session", None)
+        if session_store is None:
+            return
+        updater = getattr(session_store, "update_session_state", None)
+        if updater is None:
+            return
+        metadata: dict[str, Any] = {}
+        if inbound.source_mode:
+            metadata["source_mode"] = inbound.source_mode
+        if inbound.channel:
+            metadata["channel"] = inbound.channel
+        if inbound.capabilities:
+            metadata["channel_capabilities"] = list(inbound.capabilities)
+        if metadata:
+            updater(inbound.session_id, metadata=metadata)
 
     def start_background(self) -> None:
         """Start channel listeners on a dedicated asyncio loop thread."""
@@ -151,6 +257,11 @@ class ChannelManager:
     def get_status(self) -> dict[str, Any]:
         """Expose channel status for health checks."""
         return {
-            name: {"enabled": True, "running": channel.is_running}
+            name: {
+                "enabled": True,
+                "running": channel.is_running,
+                "replying_sessions": list(channel.replying_sessions),
+                "replying_count": len(channel.replying_sessions),
+            }
             for name, channel in self.channels.items()
         }

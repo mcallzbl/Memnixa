@@ -166,6 +166,30 @@ class SessionStore:
                 connection.commit()
         return self.get_session_state(session_id) or SessionState(session_id=session_id)
 
+    def update_runtime_status(
+        self,
+        session_id: str,
+        *,
+        status: str,
+        run_id: str | None = None,
+        source_mode: str | None = None,
+        channel: str | None = None,
+    ) -> SessionState:
+        """Persist the current runtime status for one session."""
+        metadata = {
+            "runtime_status": status,
+            "runtime_status_updated_at": _utc_now(),
+        }
+        if run_id:
+            metadata["active_run_id"] = run_id
+        elif status != "replying":
+            metadata["active_run_id"] = None
+        if source_mode:
+            metadata["source_mode"] = source_mode
+        if channel:
+            metadata["channel"] = channel
+        return self.update_session_state(session_id, metadata=metadata)
+
     def append(self, message: dict[str, Any], *, session_id: str = "main") -> None:
         """Append one raw message payload."""
         self.ensure_session(session_id)

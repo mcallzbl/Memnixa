@@ -50,6 +50,7 @@ class BaseChannel(ABC):
         self.config = config
         self._inbound_handler = inbound_handler
         self._running = False
+        self._replying_sessions: set[str] = set()
 
     @abstractmethod
     async def start(self) -> None:
@@ -75,6 +76,36 @@ class BaseChannel(ABC):
         await self._inbound_handler(message)
 
     @property
+    def capabilities(self) -> tuple[str, ...]:
+        """Return channel-specific runtime capabilities."""
+        return ()
+
+    async def set_reply_status(
+        self,
+        message: InboundChannelMessage,
+        *,
+        active: bool,
+    ) -> None:
+        """Track whether the channel is currently replying in one session."""
+        if active:
+            self._replying_sessions.add(message.session_id)
+            return
+        self._replying_sessions.discard(message.session_id)
+
+    async def start_replying_indicator(self, message: InboundChannelMessage) -> None:
+        """Best-effort hook to show that the bot is replying."""
+        await self.set_reply_status(message, active=True)
+
+    async def stop_replying_indicator(self, message: InboundChannelMessage) -> None:
+        """Best-effort hook to clear the replying indicator."""
+        await self.set_reply_status(message, active=False)
+
+    @property
     def is_running(self) -> bool:
         """Return whether the channel is active."""
         return self._running
+
+    @property
+    def replying_sessions(self) -> tuple[str, ...]:
+        """Return the sessions currently marked as replying."""
+        return tuple(sorted(self._replying_sessions))

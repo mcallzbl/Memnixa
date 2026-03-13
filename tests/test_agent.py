@@ -10,6 +10,7 @@ from voidbot.config import AppConfig, ProviderConfig
 from voidbot.context import ContextBuilder
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.models import LLMResponse, ToolCall
+from voidbot.runtime_env import RuntimeExecutionInfo
 from voidbot.session import SessionStore
 from voidbot.tools import build_default_tool_registry
 
@@ -130,9 +131,20 @@ class AgentRuntimeTests(unittest.TestCase):
                 launch_cwd="/tmp/launch-here",
                 entrypoint_path="/usr/local/bin/voidbot",
                 python_executable="/usr/bin/python3.12",
+                capabilities=("slash_commands", "model_switch"),
             )
 
-            runtime.run_turn(inbound)
+            with patch(
+                "voidbot.context.detect_runtime_execution",
+                return_value=RuntimeExecutionInfo(
+                    runtime_mode="development",
+                    install_mode="source_tree",
+                    package_root="/tmp/workspace/src/voidbot",
+                    project_root="/tmp/workspace",
+                    dist_info_path="/tmp/workspace/.venv/lib/python3.13/site-packages/voidbot-0.1.0.dist-info",
+                ),
+            ):
+                runtime.run_turn(inbound)
 
         system_prompt = runtime.providers.last_messages[0]["content"]
         self.assertIn("## Runtime Environment", system_prompt)
@@ -140,8 +152,11 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("Python:", system_prompt)
         self.assertIn("Python Executable: /usr/bin/python3.12", system_prompt)
         self.assertIn("Entrypoint: /usr/local/bin/voidbot", system_prompt)
+        self.assertIn("Runtime Mode: development", system_prompt)
+        self.assertIn("Install Mode: source_tree", system_prompt)
         self.assertIn("Launch CWD: /tmp/launch-here", system_prompt)
         self.assertIn("Channel: cli", system_prompt)
+        self.assertIn("Capabilities: slash_commands, model_switch", system_prompt)
         self.assertIn("Source Mode: cli_local", system_prompt)
         self.assertIn("## Available Tools", system_prompt)
         self.assertEqual(
@@ -162,9 +177,20 @@ class AgentRuntimeTests(unittest.TestCase):
                 launch_cwd="/tmp/from-cli",
                 entrypoint_path="/usr/bin/voidbot",
                 python_executable="/usr/bin/python3",
+                capabilities=("reply_status",),
             )
 
-            runtime.run_turn(inbound)
+            with patch(
+                "voidbot.agent.detect_runtime_execution",
+                return_value=RuntimeExecutionInfo(
+                    runtime_mode="installed",
+                    install_mode="editable",
+                    package_root="/tmp/workspace/src/voidbot",
+                    project_root="/tmp/workspace",
+                    dist_info_path="/tmp/tools/voidbot-0.1.0.dist-info",
+                ),
+            ):
+                runtime.run_turn(inbound)
             state = runtime.session.get_session_state("main")
 
         self.assertIsNotNone(state)
@@ -173,6 +199,9 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(state.metadata["launch_cwd"], "/tmp/from-cli")
         self.assertEqual(state.metadata["entrypoint_path"], "/usr/bin/voidbot")
         self.assertEqual(state.metadata["python_executable"], "/usr/bin/python3")
+        self.assertEqual(state.metadata["runtime_mode"], "installed")
+        self.assertEqual(state.metadata["install_mode"], "editable")
+        self.assertEqual(state.metadata["channel_capabilities"], ["reply_status"])
 
     def test_session_history_is_isolated_by_session_id(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -226,6 +255,38 @@ class AgentRuntimeTests(unittest.TestCase):
                 result = runtime.run_turn(inbound)
 
         self.assertIn("可用模型列表", result.reply)
+
+    def test_runtime_command_reports_detected_execution_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runtime = self._make_runtime(Path(temp_dir))
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="/runtime",
+                body_for_agent="/runtime",
+                source_mode="cli_local",
+                channel="cli",
+                launch_cwd="/tmp/launch-here",
+                entrypoint_path="/usr/local/bin/voidbot",
+                python_executable="/usr/bin/python3.12",
+            )
+
+            with patch(
+                "voidbot.agent.detect_runtime_execution",
+                return_value=RuntimeExecutionInfo(
+                    runtime_mode="installed",
+                    install_mode="editable",
+                    package_root="/tmp/workspace/src/voidbot",
+                    project_root="/tmp/workspace",
+                    dist_info_path="/tmp/tools/voidbot-0.1.0.dist-info",
+                ),
+            ):
+                result = runtime.run_turn(inbound)
+
+        self.assertIn("Current runtime:", result.reply)
+        self.assertIn("runtime_mode: installed", result.reply)
+        self.assertIn("install_mode: editable", result.reply)
+        self.assertIn("source_mode: cli_local", result.reply)
+        self.assertIn("entrypoint_path: /usr/local/bin/voidbot", result.reply)
 
     def test_use_command_switches_provider_for_session(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

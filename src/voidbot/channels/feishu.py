@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import threading
@@ -61,6 +62,7 @@ class FeishuChannel(BaseChannel):
     """Feishu text channel for the gateway runtime."""
 
     name = "feishu"
+    _REPLYING_REACTION_TYPE = "Typing"
 
     def __init__(
         self,
@@ -74,6 +76,11 @@ class FeishuChannel(BaseChannel):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ws_thread: threading.Thread | None = None
         self._processed_ids: OrderedDict[str, None] = OrderedDict()
+        self._active_reactions: dict[str, dict[str, str]] = {}
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        return ("reply_status", "message_reactions")
 
     async def start(self) -> None:
         """Connect to Feishu and listen indefinitely."""
@@ -215,7 +222,7 @@ class FeishuChannel(BaseChannel):
         metadata: dict[str, Any] | None = None,
     ) -> None:
         payload = json.dumps({"text": content}, ensure_ascii=False)
-        await asyncio.to_thread(
+        await self._run_blocking(
             self._send_text_sync,
             reply_target_type,
             reply_target,
@@ -249,4 +256,94 @@ class FeishuChannel(BaseChannel):
         if not response.success():
             raise RuntimeError(
                 f"Feishu send failed: code={response.code}, msg={response.msg}"
+            )
+
+    async def start_replying_indicator(self, message: InboundChannelMessage) -> None:
+        """Mark one Feishu message as being processed via reaction."""
+        await super().start_replying_indicator(message)
+        existing = self._active_reactions.get(message.session_id)
+        if existing and existing.get("message_id") == message.message_id:
+            return
+        if existing:
+            await self.stop_replying_indicator(message)
+            await super().start_replying_indicator(message)
+        if self._client is None:
+            return
+        reaction_id = await self._run_blocking(
+            self._create_reaction_sync,
+            message.message_id,
+            self._REPLYING_REACTION_TYPE,
+        )
+        self._active_reactions[message.session_id] = {
+            "message_id": message.message_id,
+            "reaction_id": reaction_id,
+        }
+
+    async def stop_replying_indicator(self, message: InboundChannelMessage) -> None:
+        """Clear the Feishu reply reaction for the active session."""
+        try:
+            active = self._active_reactions.pop(message.session_id, None)
+            if active and self._client is not None:
+                await self._run_blocking(
+                    self._delete_reaction_sync,
+                    active["message_id"],
+                    active["reaction_id"],
+                )
+        finally:
+            await super().stop_replying_indicator(message)
+
+    async def _run_blocking(self, func, *args):
+        loop = asyncio.get_running_loop()
+        with ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix=f"voidbot-{self.name}",
+        ) as executor:
+            return await loop.run_in_executor(executor, func, *args)
+
+    def _create_reaction_sync(self, message_id: str, emoji_type: str) -> str:
+        if self._client is None:
+            raise RuntimeError("Feishu client is not initialized.")
+
+        from lark_oapi.api.im.v1 import (
+            CreateMessageReactionRequest,
+            CreateMessageReactionRequestBody,
+            Emoji,
+        )
+
+        request = (
+            CreateMessageReactionRequest.builder()
+            .message_id(message_id)
+            .request_body(
+                CreateMessageReactionRequestBody.builder()
+                .reaction_type(Emoji.builder().emoji_type(emoji_type).build())
+                .build()
+            )
+            .build()
+        )
+        response = self._client.im.v1.message_reaction.create(request)
+        if not response.success():
+            raise RuntimeError(
+                f"Feishu reaction create failed: code={response.code}, msg={response.msg}"
+            )
+        reaction_id = getattr(getattr(response, "data", None), "reaction_id", None)
+        if not reaction_id:
+            raise RuntimeError("Feishu reaction create succeeded without reaction_id.")
+        return str(reaction_id)
+
+    def _delete_reaction_sync(self, message_id: str, reaction_id: str) -> None:
+        if self._client is None:
+            raise RuntimeError("Feishu client is not initialized.")
+
+        from lark_oapi.api.im.v1 import DeleteMessageReactionRequest
+
+        request = (
+            DeleteMessageReactionRequest.builder()
+            .message_id(message_id)
+            .reaction_id(reaction_id)
+            .build()
+        )
+        response = self._client.im.v1.message_reaction.delete(request)
+        if not response.success():
+            raise RuntimeError(
+                f"Feishu reaction delete failed: code={response.code}, msg={response.msg}"
             )

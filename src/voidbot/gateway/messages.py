@@ -30,6 +30,7 @@ class InboundMessageContext:
     launch_cwd: str | None = None
     entrypoint_path: str | None = None
     python_executable: str | None = None
+    capabilities: tuple[str, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         if not self.run_id:
@@ -38,3 +39,5 @@ class InboundMessageContext:
             self.message_id = _new_id()
         if not self.received_at:
             self.received_at = _now_utc()
+        if not isinstance(self.capabilities, tuple):
+            self.capabilities = tuple(str(item) for item in self.capabilities)

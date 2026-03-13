@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from voidbot.config import AppConfig
 from voidbot.context import ContextBuilder
@@ -10,6 +11,7 @@ from voidbot.gateway.messages import InboundMessageContext
 from voidbot.i18n import t
 from voidbot.models import RunTurnResult
 from voidbot.providers.manager import ProviderManager
+from voidbot.runtime_env import detect_runtime_execution
 from voidbot.session import SessionState, SessionStore
 from voidbot.tools.base import ToolRegistry
 
@@ -135,17 +137,25 @@ class AgentRuntime:
         )
 
     @staticmethod
-    def _build_session_metadata(inbound: InboundMessageContext) -> dict[str, str]:
-        metadata: dict[str, str] = {}
+    def _build_session_metadata(inbound: InboundMessageContext) -> dict[str, Any]:
+        execution = detect_runtime_execution(
+            entrypoint_path=inbound.entrypoint_path,
+            python_executable=inbound.python_executable,
+        )
+        metadata: dict[str, Any] = {}
         for key, value in {
             "source_mode": inbound.source_mode,
             "channel": inbound.channel,
             "launch_cwd": inbound.launch_cwd,
             "entrypoint_path": inbound.entrypoint_path,
             "python_executable": inbound.python_executable,
+            "runtime_mode": execution.runtime_mode,
+            "install_mode": execution.install_mode,
         }.items():
             if value:
                 metadata[key] = value
+        if inbound.capabilities:
+            metadata["channel_capabilities"] = list(inbound.capabilities)
         return metadata
 
     def _handle_control_command(
@@ -164,6 +174,23 @@ class AgentRuntime:
                 provider_id=session_state.provider_id or self.config.default_provider,
             )
             provider_description = self.providers.describe(session_state.provider_id)
+            return RunTurnResult(
+                reply=description,
+                iterations=0,
+                provider_id=provider_description["id"],
+                provider_label=provider_description["label"],
+                model_name=provider_description["model"],
+            )
+
+        if text == "/runtime":
+            description = self._format_runtime(inbound)
+            provider_description = self.providers.describe(session_state.provider_id)
+            self._record_control_command(
+                inbound,
+                command_text=text,
+                reply_text=description,
+                provider_id=provider_description["id"],
+            )
             return RunTurnResult(
                 reply=description,
                 iterations=0,
@@ -257,4 +284,26 @@ class AgentRuntime:
                 f"[preset={description['preset']}, model={description['model']}]"
             )
         lines.append(t("agent.models.switch_hint"))
+        return "\n".join(lines)
+
+    def _format_runtime(self, inbound: InboundMessageContext) -> str:
+        execution = detect_runtime_execution(
+            entrypoint_path=inbound.entrypoint_path,
+            python_executable=inbound.python_executable,
+        )
+        lines = [t("agent.runtime.title")]
+        lines.append(f"- runtime_mode: {execution.runtime_mode}")
+        lines.append(f"- install_mode: {execution.install_mode}")
+        lines.append(f"- source_mode: {inbound.source_mode or 'unknown'}")
+        lines.append(f"- channel: {inbound.channel or 'unknown'}")
+        lines.append(f"- launch_cwd: {inbound.launch_cwd or '(unknown)'}")
+        lines.append(f"- entrypoint_path: {inbound.entrypoint_path or '(unknown)'}")
+        lines.append(
+            f"- python_executable: {inbound.python_executable or '(unknown)'}"
+        )
+        if execution.project_root:
+            lines.append(f"- project_root: {execution.project_root}")
+        lines.append(f"- package_root: {execution.package_root}")
+        if execution.dist_info_path:
+            lines.append(f"- dist_info_path: {execution.dist_info_path}")
         return "\n".join(lines)
