@@ -44,7 +44,15 @@ See [docs/architecture.md](docs/architecture.md) for the layer breakdown and mes
 
 ## Quick Start
 
-1. Create a config file:
+1. Install the command into your user environment:
+
+```bash
+uv tool install --editable .
+```
+
+After that, you can run `voidbot` directly.
+
+2. Create a config file:
 
 ```json
 {
@@ -58,7 +66,7 @@ See [docs/architecture.md](docs/architecture.md) for the layer breakdown and mes
 
 You can also start from [config.example.json](config.example.json).
 
-2. Sync the default user config into `~/.voidbot/config.json`:
+3. Sync the default user config into `~/.voidbot/config.json`:
 
 ```bash
 uv run voidbot config sync
@@ -71,49 +79,49 @@ This command is incremental:
 - it does not delete your custom fields
 - it does not overwrite values you already filled in
 
-3. Check or open the config path when needed:
+4. Check or open the config path when needed:
 
 ```bash
 uv run voidbot config path
 uv run voidbot config open
 ```
 
-4. Edit `~/.voidbot/config.json` with your real values.
+5. Edit `~/.voidbot/config.json` with your real values.
 
-5. Start the CLI directly:
+6. Start the CLI directly:
 
 ```bash
-uv run voidbot
+voidbot
 ```
 
-6. Run one turn locally:
+7. Run one turn locally:
 
 ```bash
-uv run voidbot --message "Summarize this repository"
+voidbot --message "Summarize this repository"
 ```
 
-7. Start the standalone gateway:
+8. Start the standalone gateway:
 
 ```bash
-uv run voidbot gateway
+voidbot gateway
 ```
 
-8. Call the agent through the HTTP gateway:
+9. Call the agent through the HTTP gateway:
 
 ```bash
-uv run voidbot --via gateway --message "Summarize this repository"
+voidbot --via gateway --message "Summarize this repository"
 ```
 
-9. Run interactive mode with automatic fallback:
+10. Run interactive mode with automatic fallback:
 
 ```bash
-uv run voidbot --via auto
+voidbot --via auto
 ```
 
-10. Inspect stored SQLite data:
+11. Inspect stored SQLite data:
 
 ```bash
-uv run voidbot data dump
+voidbot data dump
 ```
 
 ## Config Fields
@@ -222,7 +230,7 @@ Config lookup order without `--config`:
 Useful command:
 
 ```bash
-uv run voidbot config sync
+voidbot config sync
 ```
 
 This command analyzes the existing JSON structure and only adds missing fields from the latest example config.
@@ -230,8 +238,8 @@ This command analyzes the existing JSON structure and only adds missing fields f
 Useful data command:
 
 ```bash
-uv run voidbot data dump
-uv run voidbot data dump --session-id main
+voidbot data dump
+voidbot data dump --session-id main
 ```
 
 ## Notes
