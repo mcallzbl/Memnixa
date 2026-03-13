@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from voidbot.app import build_app
+from voidbot.channels.manager import ChannelManager
 from voidbot.config import AppConfig, load_config
 from voidbot.gateway.client import GatewayClient
 from voidbot.gateway.messages import InboundMessageContext
@@ -15,18 +16,26 @@ from voidbot.gateway.ui import render_single_turn, run_terminal_loop
 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI parser."""
-    parser = argparse.ArgumentParser(prog="voidbot", description="VoidBot CLI and gateway")
+    parser = argparse.ArgumentParser(
+        prog="voidbot", description="VoidBot CLI and gateway"
+    )
     _add_agent_arguments(parser)
     subparsers = parser.add_subparsers(dest="command", required=False)
 
-    agent_parser = subparsers.add_parser("agent", help="Run the agent locally or via gateway")
+    agent_parser = subparsers.add_parser(
+        "agent", help="Run the agent locally or via gateway"
+    )
     _add_agent_arguments(agent_parser)
 
-    chat_parser = subparsers.add_parser("chat", help="Backward-compatible alias of agent")
+    chat_parser = subparsers.add_parser(
+        "chat", help="Backward-compatible alias of agent"
+    )
     _add_agent_arguments(chat_parser)
 
     gateway_parser = subparsers.add_parser("gateway", help="Run the gateway server")
-    gateway_parser.add_argument("--config", type=Path, help="Path to a JSON config file")
+    gateway_parser.add_argument(
+        "--config", type=Path, help="Path to a JSON config file"
+    )
     gateway_parser.add_argument("--host", help="Gateway bind host")
     gateway_parser.add_argument("--port", type=int, help="Gateway bind port")
     return parser
@@ -63,7 +72,9 @@ def _add_agent_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Choose how the CLI reaches the agent runtime.",
     )
-    parser.add_argument("--gateway-url", help="Gateway base URL, e.g. http://127.0.0.1:8787")
+    parser.add_argument(
+        "--gateway-url", help="Gateway base URL, e.g. http://127.0.0.1:8787"
+    )
     parser.add_argument("--gateway-host", help="Gateway host override")
     parser.add_argument("--gateway-port", type=int, help="Gateway port override")
 
@@ -123,10 +134,14 @@ def run_gateway_command(
     """Run the standalone gateway server."""
     config = load_config(config_path, require_api_key=True)
     app = build_app(config)
+    channel_manager = ChannelManager(app.runtime, config.channels)
     bind_host = host or config.gateway_host
     bind_port = port or config.gateway_port
     run_gateway_server(
-        application=GatewayApplication(runtime=app.runtime),
+        application=GatewayApplication(
+            runtime=app.runtime,
+            channel_manager=channel_manager,
+        ),
         host=bind_host,
         port=bind_port,
     )
@@ -226,4 +241,3 @@ def _resolve_gateway_url(
     if host and port:
         return f"http://{host}:{port}"
     return None
-

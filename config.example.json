@@ -11,5 +11,18 @@
   "gateway_host": "127.0.0.1",
   "gateway_port": 8787,
   "gateway_url": "http://127.0.0.1:8787",
-  "cli_via": "local"
+  "cli_via": "local",
+  "channels": {
+    "feishu": {
+      "enabled": false,
+      "app_id": "YOUR_FEISHU_APP_ID",
+      "app_secret": "YOUR_FEISHU_APP_SECRET",
+      "group_policy": "mention"
+    },
+    "qq": {
+      "enabled": false,
+      "app_id": "YOUR_QQ_APP_ID",
+      "secret": "YOUR_QQ_SECRET"
+    }
+  }
 }

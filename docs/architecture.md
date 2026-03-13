@@ -16,6 +16,10 @@ Files:
 - `src/voidbot/gateway/client.py`
 - `src/voidbot/gateway/messages.py`
 - `src/voidbot/gateway/server.py`
+- `src/voidbot/channels/base.py`
+- `src/voidbot/channels/manager.py`
+- `src/voidbot/channels/feishu.py`
+- `src/voidbot/channels/qq.py`
 
 Responsibilities:
 
@@ -24,6 +28,8 @@ Responsibilities:
 - Generate `session_id`, `run_id`, and `message_id`
 - Either call the local runtime directly or send the request to a standalone gateway server
 - Accept HTTP requests and forward them to the same runtime implementation
+- Accept Feishu and QQ messages and route them through the same runtime
+- Send the final agent reply back to the originating channel
 
 ### 2. Runtime
 
@@ -36,6 +42,7 @@ Files:
 Responsibilities:
 
 - Load aligned history from JSONL
+- Keep a separate transcript file per `session_id`
 - Build a stable system prompt and a volatile runtime block
 - Execute the loop:
   - call model
@@ -99,10 +106,19 @@ CLI input
   -> final JSON response
 ```
 
+```text
+Feishu / QQ message
+  -> ChannelManager
+  -> InboundMessageContext(session_id=<channel>:<chat>)
+  -> AgentRuntime.run_turn()
+  -> channel.send_text()
+```
+
 ## Why This Matches openclaw + nanobot
 
 - From `nanobot`: the loop is kept simple and centered on normalized `LLMResponse`, tool schemas, and append-only history.
 - From `openclaw`: gateway context is explicit, direct and gateway modes coexist, provider presets are registry-driven, and compatibility logic is separated from the loop.
+- From both: channel ingress is outside the core runtime, so CLI, HTTP, Feishu, and QQ all converge on one `AgentRuntime`.
 
 ## Planned Next Extensions
 
@@ -110,4 +126,4 @@ CLI input
 - WebSocket gateway and event streaming in addition to the current HTTP gateway
 - More providers and provider-specific compat patches
 - Safer command execution policies and approval hooks
-- Multiple sessions and session routing
+- Richer channel payloads such as attachments, cards, and structured replies

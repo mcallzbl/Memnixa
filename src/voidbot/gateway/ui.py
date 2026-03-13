@@ -83,13 +83,16 @@ class TerminalUI:
         )
         details = [
             f"mode={self.via}",
-            f"provider={self.config.provider}" if self.config else "provider=(gateway-only)",
+            f"provider={self.config.provider}"
+            if self.config
+            else "provider=(gateway-only)",
         ]
         if self.gateway_url:
             details.append(f"gateway={self.gateway_url}")
         self.console.print(
             Panel.fit(
-                "\n".join(details) + "\nEnter submit, Esc+Enter newline, Ctrl+L clear screen",
+                "\n".join(details)
+                + "\nEnter submit, Esc+Enter newline, Ctrl+L clear screen",
                 title="[bold #c0caf5]Session[/bold #c0caf5]",
                 border_style="#7aa2f7",
                 padding=(0, 1),
@@ -106,7 +109,9 @@ class TerminalUI:
                 "<prompt.border>╰─➤ </prompt.border>"
             ),
             bottom_toolbar=self._bottom_toolbar,
-            prompt_continuation=lambda width, line_number, is_soft_wrap: " " * (width - 3) + "│ ",
+            prompt_continuation=lambda width, line_number, is_soft_wrap: (
+                " " * (width - 3) + "│ "
+            ),
         )
 
     def busy(self) -> Status:

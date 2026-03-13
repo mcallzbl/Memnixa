@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from voidbot.agent import AgentRuntime
+from voidbot.channels.manager import ChannelManager
 from voidbot.gateway.messages import InboundMessageContext
 
 
@@ -16,6 +17,7 @@ class GatewayApplication:
     """HTTP-facing gateway wrapper around the agent runtime."""
 
     runtime: AgentRuntime
+    channel_manager: ChannelManager | None = None
 
     def health(self) -> dict[str, Any]:
         """Return gateway health."""
@@ -23,6 +25,9 @@ class GatewayApplication:
             "ok": True,
             "provider": self.runtime.config.provider,
             "workspace": str(self.runtime.config.workspace),
+            "channels": self.channel_manager.get_status()
+            if self.channel_manager
+            else {},
         }
 
     def run_agent(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -35,8 +40,12 @@ class GatewayApplication:
         inbound = InboundMessageContext(
             session_id=str(payload.get("session_id") or "main"),
             run_id=str(payload["run_id"]) if payload.get("run_id") else None,
-            message_id=str(payload["message_id"]) if payload.get("message_id") else None,
-            received_at=str(payload["received_at"]) if payload.get("received_at") else None,
+            message_id=str(payload["message_id"])
+            if payload.get("message_id")
+            else None,
+            received_at=str(payload["received_at"])
+            if payload.get("received_at")
+            else None,
             raw_body=raw_body,
             body_for_agent=body_for_agent,
         )
@@ -52,7 +61,9 @@ class GatewayApplication:
         }
 
 
-def create_gateway_handler(application: GatewayApplication) -> type[BaseHTTPRequestHandler]:
+def create_gateway_handler(
+    application: GatewayApplication,
+) -> type[BaseHTTPRequestHandler]:
     """Create a request handler bound to the given application."""
 
     class GatewayRequestHandler(BaseHTTPRequestHandler):
@@ -109,6 +120,8 @@ def run_gateway_server(
     port: int,
 ) -> None:
     """Run the gateway forever."""
+    if application.channel_manager:
+        application.channel_manager.start_background()
     server = ThreadingHTTPServer((host, port), create_gateway_handler(application))
     print(f"VoidBot gateway listening on http://{host}:{port}")
     try:
@@ -117,3 +130,5 @@ def run_gateway_server(
         pass
     finally:
         server.server_close()
+        if application.channel_manager:
+            application.channel_manager.stop_background()

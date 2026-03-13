@@ -72,7 +72,10 @@ class GatewayTests(unittest.TestCase):
             (),
             {"runtime": FakeRuntime(config=config)},
         )()
-        with patch("voidbot.gateway.cli._run_via_gateway", side_effect=RuntimeError("gateway down")):
+        with patch(
+            "voidbot.gateway.cli._run_via_gateway",
+            side_effect=RuntimeError("gateway down"),
+        ):
             with patch("voidbot.gateway.cli.build_app", return_value=fake_app):
                 result = _run_one_turn(
                     message="hello local",

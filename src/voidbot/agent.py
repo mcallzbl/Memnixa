@@ -25,7 +25,10 @@ class AgentRuntime:
 
     def run_turn(self, inbound: InboundMessageContext) -> RunTurnResult:
         """Run one user turn through the tool loop."""
-        history = self.session.load_history(limit=self.config.history_limit)
+        history = self.session.load_history(
+            limit=self.config.history_limit,
+            session_id=inbound.session_id,
+        )
         tool_summaries = self.tools.summaries()
         messages = self.context_builder.build_messages(history, inbound, tool_summaries)
 
@@ -37,7 +40,8 @@ class AgentRuntime:
                 "message_id": inbound.message_id,
                 "raw_body": inbound.raw_body,
                 "session_id": inbound.session_id,
-            }
+            },
+            session_id=inbound.session_id,
         )
 
         tool_events: list[dict] = []
@@ -57,7 +61,7 @@ class AgentRuntime:
                     tool_call.as_openai_payload() for tool_call in response.tool_calls
                 ]
             messages.append(assistant_message)
-            self.session.append(assistant_message)
+            self.session.append(assistant_message, session_id=inbound.session_id)
 
             if not response.has_tool_calls:
                 final_reply = response.content or final_reply
@@ -84,7 +88,7 @@ class AgentRuntime:
                     ),
                 }
                 messages.append(tool_message)
-                self.session.append(tool_message)
+                self.session.append(tool_message, session_id=inbound.session_id)
         else:
             final_reply = (
                 f"Stopped after reaching max_iterations={self.config.max_iterations}."

@@ -37,6 +37,38 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertEqual(config.api_key, "test-key")
         self.assertEqual(config.model, "glm-4.7")
 
+    def test_loads_nested_channel_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "api_key": "test-key",
+                        "channels": {
+                            "feishu": {
+                                "enabled": True,
+                                "app_id": "cli_a",
+                                "app_secret": "cli_s",
+                                "group_policy": "open",
+                            },
+                            "qq": {
+                                "enabled": True,
+                                "app_id": "qq_a",
+                                "secret": "qq_s",
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config = load_config(config_path)
+
+        self.assertTrue(config.channels.feishu.enabled)
+        self.assertEqual(config.channels.feishu.app_id, "cli_a")
+        self.assertEqual(config.channels.feishu.group_policy, "open")
+        self.assertTrue(config.channels.qq.enabled)
+        self.assertEqual(config.channels.qq.secret, "qq_s")
+
 
 if __name__ == "__main__":
     unittest.main()

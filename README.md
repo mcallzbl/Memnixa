@@ -4,7 +4,7 @@ VoidBot is a minimal Python agent runtime designed around three ideas:
 
 - Borrow the lightweight execution loop and session persistence style from `nanobot`.
 - Borrow the provider compatibility and gateway/runtime separation from `openclaw`.
-- Keep the first version small: single session, direct CLI or standalone gateway, OpenAI-compatible model calls, tool loop.
+- Keep the first version small: direct CLI or standalone gateway, OpenAI-compatible model calls, tool loop.
 
 ## Architecture
 
@@ -20,9 +20,12 @@ CLI Agent
 Gateway Server
   -> GatewayApplication
     -> AgentRuntime
+    -> ChannelManager
+      -> Feishu
+      -> QQ
 ```
 
-See [docs/architecture.md](/home/mcallzbl/File2/Workshop/Projects/VoidBot/docs/architecture.md) for the layer breakdown and message flow.
+See [docs/architecture.md](docs/architecture.md) for the layer breakdown and message flow.
 
 ## Initial Capabilities
 
@@ -30,6 +33,8 @@ See [docs/architecture.md](/home/mcallzbl/File2/Workshop/Projects/VoidBot/docs/a
 - Call an OpenAI-compatible chat completions endpoint
 - Execute tools and feed tool results back into the model loop
 - Run as a direct CLI agent or through a standalone gateway process
+- Let the standalone gateway listen on HTTP, Feishu, and QQ at the same time
+- Isolate transcript history by `session_id`, so each chat keeps its own context
 - Support provider presets for:
   - `openai_chatgpt`
   - `zhipu_coding_plan`
@@ -49,7 +54,7 @@ See [docs/architecture.md](/home/mcallzbl/File2/Workshop/Projects/VoidBot/docs/a
 }
 ```
 
-You can also start from [config.example.json](/home/mcallzbl/File2/Workshop/Projects/VoidBot/config.example.json).
+You can also start from [config.example.json](config.example.json).
 
 2. Put your real config in `config.json` in the current directory.
 
@@ -71,7 +76,7 @@ uv run voidbot --message "Summarize this repository"
 uv run voidbot gateway
 ```
 
-6. Call the agent through the gateway:
+6. Call the agent through the HTTP gateway:
 
 ```bash
 uv run voidbot --via gateway --message "Summarize this repository"
@@ -98,13 +103,56 @@ uv run voidbot --via auto
 - `gateway_port`: default gateway bind port
 - `gateway_url`: optional default gateway URL for CLI client mode
 - `cli_via`: default CLI behavior, one of `local`, `gateway`, or `auto`
+- `channels.feishu.enabled`: enable Feishu long-connection listener
+- `channels.feishu.app_id`: Feishu app ID
+- `channels.feishu.app_secret`: Feishu app secret
+- `channels.feishu.group_policy`: `mention` or `open`
+- `channels.qq.enabled`: enable QQ bot listener
+- `channels.qq.app_id`: QQ bot app ID
+- `channels.qq.secret`: QQ bot secret
+
+## Channel Gateway
+
+The `voidbot gateway` process can expose the same runtime in three ways at once:
+
+- HTTP requests on `/v1/agent/run`
+- Feishu events through `lark-oapi` WebSocket long connection
+- QQ bot events through `qq-botpy`
+
+Example channel config:
+
+```json
+{
+  "provider": "openai_chatgpt",
+  "api_key": "YOUR_API_KEY",
+  "workspace": ".",
+  "channels": {
+    "feishu": {
+      "enabled": true,
+      "app_id": "cli_xxx",
+      "app_secret": "xxx",
+      "group_policy": "mention"
+    },
+    "qq": {
+      "enabled": true,
+      "app_id": "1024xxxx",
+      "secret": "xxx"
+    }
+  }
+}
+```
+
+Platform notes:
+
+- Feishu: enable bot capability and subscribe to `im.message.receive_v1`.
+- QQ: enable C2C messages and group `@bot` messages for the app.
+- Every Feishu or QQ chat is mapped to its own `session_id`, so contexts do not leak across chats.
 
 ## Notes
 
-- The current runtime is single-session by design.
 - The model layer is deliberately OpenAI-compatible first, so adding more gateways later is straightforward.
 - The current built-in tools are `list_dir`, `read_file`, `write_file`, and `run_command`.
 - Every inbound request gets `session_id`, `run_id`, and `message_id` before entering the runtime.
 - `voidbot agent --via auto` tries the gateway first, then falls back to local execution.
 - `voidbot` without a subcommand starts the interactive CLI.
-- `voidbot gateway` starts the gateway listener.
+- `voidbot gateway` starts the HTTP listener and any enabled channel listeners.

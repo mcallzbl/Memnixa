@@ -8,7 +8,9 @@ authors = [
   { name = "mcallzbl" }
 ]
 dependencies = [
+    "lark-oapi>=1.5.3",
     "prompt-toolkit>=3.0.52",
+    "qq-botpy>=1.2.1",
     "rich>=14.3.3",
 ]
 

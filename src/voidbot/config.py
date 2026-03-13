@@ -4,9 +4,71 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+
+@dataclass(slots=True)
+class FeishuChannelConfig:
+    """Feishu channel configuration."""
+
+    enabled: bool = False
+    app_id: str = ""
+    app_secret: str = ""
+    encrypt_key: str | None = None
+    verification_token: str | None = None
+    group_policy: str = "mention"
+
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any] | None) -> "FeishuChannelConfig":
+        payload = data or {}
+        return cls(
+            enabled=bool(payload.get("enabled", False)),
+            app_id=str(payload.get("app_id") or ""),
+            app_secret=str(payload.get("app_secret") or ""),
+            encrypt_key=str(payload["encrypt_key"])
+            if payload.get("encrypt_key")
+            else None,
+            verification_token=str(payload["verification_token"])
+            if payload.get("verification_token")
+            else None,
+            group_policy=str(payload.get("group_policy") or "mention"),
+        )
+
+
+@dataclass(slots=True)
+class QQChannelConfig:
+    """QQ channel configuration."""
+
+    enabled: bool = False
+    app_id: str = ""
+    secret: str = ""
+
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any] | None) -> "QQChannelConfig":
+        payload = data or {}
+        return cls(
+            enabled=bool(payload.get("enabled", False)),
+            app_id=str(payload.get("app_id") or ""),
+            secret=str(payload.get("secret") or ""),
+        )
+
+
+@dataclass(slots=True)
+class ChannelsConfig:
+    """Gateway channel settings."""
+
+    feishu: FeishuChannelConfig = field(default_factory=FeishuChannelConfig)
+    qq: QQChannelConfig = field(default_factory=QQChannelConfig)
+
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any] | None) -> "ChannelsConfig":
+        payload = data or {}
+        return cls(
+            feishu=FeishuChannelConfig.from_mapping(payload.get("feishu")),
+            qq=QQChannelConfig.from_mapping(payload.get("qq")),
+        )
 
 
 @dataclass(slots=True)
@@ -27,6 +89,7 @@ class AppConfig:
     gateway_port: int = 8787
     gateway_url: str | None = None
     cli_via: str = "local"
+    channels: ChannelsConfig = field(default_factory=ChannelsConfig)
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> "AppConfig":
@@ -54,6 +117,7 @@ class AppConfig:
             gateway_port=int(data.get("gateway_port") or 8787),
             gateway_url=str(data["gateway_url"]) if data.get("gateway_url") else None,
             cli_via=str(data.get("cli_via") or "local"),
+            channels=ChannelsConfig.from_mapping(data.get("channels")),
         )
 
 
