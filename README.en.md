@@ -32,6 +32,15 @@ After installation:
 voidbot --help
 ```
 
+You can also use the `Makefile` shortcuts:
+
+```bash
+make help
+make sync
+make install
+make run
+```
+
 ## Quick Start
 
 1. Sync the default config into `~/.voidbot/config.json`
@@ -73,6 +82,19 @@ voidbot gateway
 voidbot data dump
 voidbot data dump --session-id main
 ```
+
+Common `make` targets:
+
+- `make help`
+- `make sync`
+- `make sync-dev`
+- `make install`
+- `make reinstall`
+- `make run`
+- `make gateway`
+- `make test`
+- `make fmt`
+- `make lint`
 
 ## Config Shape
 
@@ -144,4 +166,3 @@ Without `--config`, config lookup order is:
 - Built-in tools are `list_dir`, `read_file`, `write_file`, and `run_command`
 - `voidbot` starts the interactive CLI by default
 - `voidbot gateway` starts HTTP and any enabled channel listeners
-

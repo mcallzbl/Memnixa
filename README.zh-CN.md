@@ -32,6 +32,15 @@ uv tool install --editable .
 voidbot --help
 ```
 
+也可以使用 `Makefile`：
+
+```bash
+make help
+make sync
+make install
+make run
+```
+
 ## 快速开始
 
 1. 同步默认配置到 `~/.voidbot/config.json`
@@ -73,6 +82,19 @@ voidbot gateway
 voidbot data dump
 voidbot data dump --session-id main
 ```
+
+常用 `make` 目标：
+
+- `make help`
+- `make sync`
+- `make sync-dev`
+- `make install`
+- `make reinstall`
+- `make run`
+- `make gateway`
+- `make test`
+- `make fmt`
+- `make lint`
 
 ## 配置结构
 
@@ -144,4 +166,3 @@ voidbot data dump --session-id main
 - 内置工具有 `list_dir`、`read_file`、`write_file`、`run_command`
 - `voidbot` 默认启动交互式 CLI
 - `voidbot gateway` 启动 HTTP 与已启用渠道监听
-
