@@ -49,6 +49,8 @@ class ProviderConfig:
     api_base: str | None = None
     model: str | None = None
     label: str | None = None
+    context_window_tokens: int | None = None
+    max_output_tokens: int | None = None
 
     @classmethod
     def from_mapping(
@@ -64,6 +66,16 @@ class ProviderConfig:
             api_base=str(data["api_base"]) if data.get("api_base") else None,
             model=str(data["model"]) if data.get("model") else None,
             label=str(data["label"]) if data.get("label") else None,
+            context_window_tokens=(
+                int(data["context_window_tokens"])
+                if data.get("context_window_tokens") not in (None, "")
+                else None
+            ),
+            max_output_tokens=(
+                int(data["max_output_tokens"])
+                if data.get("max_output_tokens") not in (None, "")
+                else None
+            ),
         )
 
 
@@ -141,6 +153,8 @@ def build_example_config() -> dict[str, Any]:
                 "api_key": "YOUR_API_KEY",
                 "api_base": "https://open.bigmodel.cn/api/coding/paas/v4",
                 "model": "glm-4.7",
+                "context_window_tokens": 128000,
+                "max_output_tokens": 8192,
             },
             {
                 "id": "2",
@@ -148,6 +162,8 @@ def build_example_config() -> dict[str, Any]:
                 "preset": "openai_chatgpt",
                 "api_key": "YOUR_OPENAI_API_KEY",
                 "model": "gpt-4.1-mini",
+                "context_window_tokens": 128000,
+                "max_output_tokens": 8192,
             },
             {
                 "id": "3",
@@ -156,12 +172,20 @@ def build_example_config() -> dict[str, Any]:
                 "api_key": "YOUR_SILICONFLOW_API_KEY",
                 "api_base": "https://api.siliconflow.cn/v1",
                 "model": "deepseek-ai/DeepSeek-V3",
+                "context_window_tokens": 128000,
+                "max_output_tokens": 8192,
             },
         ],
         "workspace": ".",
         "database_path": "~/.voidbot/voidbot.db",
         "max_iterations": 8,
         "history_limit": 24,
+        "context_window_tokens": 16384,
+        "max_output_tokens": 4096,
+        "context_compact_threshold_ratio": 0.88,
+        "context_warn_threshold_ratio": 0.8,
+        "context_safety_margin_tokens": 1024,
+        "context_compaction_max_rounds": 3,
         "system_prompt": (
             "You are VoidBot, a concise coding agent. "
             "Use tools when needed, cite tool results plainly, "
@@ -304,6 +328,12 @@ class AppConfig:
     session_file: Path | None = None
     max_iterations: int = 8
     history_limit: int = 24
+    context_window_tokens: int = 16384
+    max_output_tokens: int = 4096
+    context_compact_threshold_ratio: float = 0.88
+    context_warn_threshold_ratio: float = 0.8
+    context_safety_margin_tokens: int = 1024
+    context_compaction_max_rounds: int = 3
     system_prompt: str | None = None
     request_timeout: int = 120
     gateway_host: str = "127.0.0.1"
@@ -352,6 +382,20 @@ class AppConfig:
             session_file=database_path.resolve(),
             max_iterations=int(data.get("max_iterations") or 8),
             history_limit=int(data.get("history_limit") or 24),
+            context_window_tokens=int(data.get("context_window_tokens") or 16384),
+            max_output_tokens=int(data.get("max_output_tokens") or 4096),
+            context_compact_threshold_ratio=float(
+                data.get("context_compact_threshold_ratio") or 0.88
+            ),
+            context_warn_threshold_ratio=float(
+                data.get("context_warn_threshold_ratio") or 0.8
+            ),
+            context_safety_margin_tokens=int(
+                data.get("context_safety_margin_tokens") or 1024
+            ),
+            context_compaction_max_rounds=int(
+                data.get("context_compaction_max_rounds") or 3
+            ),
             system_prompt=str(data["system_prompt"])
             if data.get("system_prompt")
             else None,
@@ -433,6 +477,10 @@ def _provider_to_mapping(provider: ProviderConfig) -> dict[str, Any]:
         payload["api_base"] = provider.api_base
     if provider.model:
         payload["model"] = provider.model
+    if provider.context_window_tokens is not None:
+        payload["context_window_tokens"] = provider.context_window_tokens
+    if provider.max_output_tokens is not None:
+        payload["max_output_tokens"] = provider.max_output_tokens
     return payload
 
 
@@ -481,6 +529,20 @@ def load_config(
         "session_file": os.getenv("VOIDBOT_SESSION_FILE"),
         "max_iterations": os.getenv("VOIDBOT_MAX_ITERATIONS"),
         "history_limit": os.getenv("VOIDBOT_HISTORY_LIMIT"),
+        "context_window_tokens": os.getenv("VOIDBOT_CONTEXT_WINDOW_TOKENS"),
+        "max_output_tokens": os.getenv("VOIDBOT_MAX_OUTPUT_TOKENS"),
+        "context_compact_threshold_ratio": os.getenv(
+            "VOIDBOT_CONTEXT_COMPACT_THRESHOLD_RATIO"
+        ),
+        "context_warn_threshold_ratio": os.getenv(
+            "VOIDBOT_CONTEXT_WARN_THRESHOLD_RATIO"
+        ),
+        "context_safety_margin_tokens": os.getenv(
+            "VOIDBOT_CONTEXT_SAFETY_MARGIN_TOKENS"
+        ),
+        "context_compaction_max_rounds": os.getenv(
+            "VOIDBOT_CONTEXT_COMPACTION_MAX_ROUNDS"
+        ),
         "system_prompt": os.getenv("VOIDBOT_SYSTEM_PROMPT"),
         "request_timeout": os.getenv("VOIDBOT_REQUEST_TIMEOUT"),
         "gateway_host": os.getenv("VOIDBOT_GATEWAY_HOST"),

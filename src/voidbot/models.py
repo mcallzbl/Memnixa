@@ -35,6 +35,7 @@ class LLMResponse:
     content: str | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
     finish_reason: str = "stop"
+    usage: dict[str, Any] | None = None
     raw: dict[str, Any] | None = None
 
     @property

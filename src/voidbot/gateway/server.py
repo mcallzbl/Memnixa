@@ -10,6 +10,7 @@ from typing import Any
 from voidbot.agent import AgentRuntime
 from voidbot.channels.manager import ChannelManager
 from voidbot.gateway.messages import InboundMessageContext
+from voidbot.gateway.run_queue import InMemoryRunQueue
 from voidbot.i18n import t
 
 
@@ -19,6 +20,13 @@ class GatewayApplication:
 
     runtime: AgentRuntime
     channel_manager: ChannelManager | None = None
+    run_queue: InMemoryRunQueue | None = None
+
+    def __post_init__(self) -> None:
+        if self.run_queue is None and self.channel_manager is not None:
+            self.run_queue = self.channel_manager.run_queue
+        if self.run_queue is None:
+            self.run_queue = InMemoryRunQueue()
 
     def health(self) -> dict[str, Any]:
         """Return gateway health."""
@@ -32,6 +40,7 @@ class GatewayApplication:
             "channels": self.channel_manager.get_status()
             if self.channel_manager
             else {},
+            "queue": self.run_queue.snapshot() if self.run_queue else {},
         }
 
     def run_agent(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -64,7 +73,10 @@ class GatewayApplication:
             if payload.get("python_executable")
             else None,
         )
-        result = self.runtime.run_turn(inbound)
+        result = self.run_queue.enqueue(
+            inbound.session_id,
+            lambda: self.runtime.run_turn(inbound),
+        ).result()
         return {
             "ok": True,
             "session_id": inbound.session_id,
@@ -77,6 +89,13 @@ class GatewayApplication:
             "provider_label": result.provider_label,
             "model_name": result.model_name,
         }
+
+    def shutdown(self) -> None:
+        """Release queue workers owned by the gateway application."""
+        if self.channel_manager:
+            self.channel_manager.stop_background()
+        if self.run_queue:
+            self.run_queue.shutdown(wait=False)
 
 
 def create_gateway_handler(
@@ -148,5 +167,4 @@ def run_gateway_server(
         pass
     finally:
         server.server_close()
-        if application.channel_manager:
-            application.channel_manager.stop_background()
+        application.shutdown()

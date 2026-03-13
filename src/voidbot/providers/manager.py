@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from voidbot.config import AppConfig, ProviderConfig
 from voidbot.i18n import t
-from voidbot.providers.openai_compatible import OpenAICompatibleProvider
 from voidbot.providers.registry import get_provider_spec
+
+if TYPE_CHECKING:
+    from voidbot.providers.openai_compatible import OpenAICompatibleProvider
 
 
 @dataclass(slots=True)
@@ -38,6 +41,8 @@ class ProviderManager:
 
     def build(self, provider_id: str | None = None) -> OpenAICompatibleProvider:
         """Build a provider client for the given profile."""
+        from voidbot.providers.openai_compatible import OpenAICompatibleProvider
+
         profile = self.get_profile(provider_id)
         spec = get_provider_spec(profile.preset)
         return OpenAICompatibleProvider(

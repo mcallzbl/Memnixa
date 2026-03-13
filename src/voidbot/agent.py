@@ -3,17 +3,36 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from typing import Any
 
 from voidbot.config import AppConfig
 from voidbot.context import ContextBuilder
+from voidbot.context_window import (
+    ContextWindowResolution,
+    estimate_message_tokens,
+    estimate_prompt_tokens,
+    is_context_overflow_error_text,
+    resolve_context_window,
+)
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.i18n import t
-from voidbot.models import RunTurnResult
+from voidbot.models import LLMResponse, RunTurnResult
 from voidbot.providers.manager import ProviderManager
+from voidbot.providers.registry import get_provider_spec
 from voidbot.runtime_env import detect_runtime_execution
 from voidbot.session import SessionState, SessionStore
 from voidbot.tools.base import ToolRegistry
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedContext:
+    """Resolved prompt context for one turn."""
+
+    messages: list[dict[str, Any]]
+    provider_summary: str
+    limits: ContextWindowResolution
+    estimated_prompt_tokens: int
 
 
 @dataclass(slots=True)
@@ -42,24 +61,32 @@ class AgentRuntime:
             return command_result
 
         active_provider_id = session_state.provider_id or self.config.default_provider
-        provider_description = self.providers.describe(active_provider_id)
-        history = self.session.load_history(
-            limit=self.config.history_limit,
-            session_id=inbound.session_id,
+        provider_profile = self.providers.get_profile(active_provider_id)
+        provider_spec = get_provider_spec(provider_profile.preset)
+        limits = resolve_context_window(self.config, provider_profile, provider_spec)
+        self.session.update_context_metrics(
+            inbound.session_id,
+            resolved_context_window_tokens=limits.context_window_tokens,
+            max_output_tokens=limits.max_output_tokens,
+            input_budget_tokens=limits.input_budget_tokens,
         )
-        tool_summaries = self.tools.summaries()
+
+        provider_description = self.providers.describe(active_provider_id)
         provider_summary = (
             f"{provider_description['id']} / "
             f"{provider_description['label']} / "
             f"{provider_description['model']}"
         )
-        messages = self.context_builder.build_messages(
-            history,
-            inbound,
-            tool_summaries,
-            provider_summary,
-        )
+        tool_summaries = self.tools.summaries()
         provider = self.providers.build(active_provider_id)
+        prepared = self._prepare_context(
+            inbound=inbound,
+            provider_id=active_provider_id,
+            provider=provider,
+            provider_summary=provider_summary,
+            limits=limits,
+            tool_summaries=tool_summaries,
+        )
 
         self.session.append(
             {
@@ -74,13 +101,61 @@ class AgentRuntime:
             session_id=inbound.session_id,
         )
 
-        tool_events: list[dict] = []
+        tool_events: list[dict[str, Any]] = []
         final_reply = "No reply produced."
         iteration = 0
+        messages = [dict(item) for item in prepared.messages]
+        overflow_retries = 0
 
         while iteration < self.config.max_iterations:
             iteration += 1
+            estimated_for_iteration = self._estimate_prompt_tokens(
+                provider,
+                messages,
+                self.tools.schemas(),
+            )
+            self.session.update_context_metrics(
+                inbound.session_id,
+                estimated_prompt_tokens=estimated_for_iteration,
+                needs_compaction=(
+                    estimated_for_iteration >= prepared.limits.compact_threshold_tokens
+                ),
+            )
+
             response = provider.chat(messages=messages, tools=self.tools.schemas())
+            actual_prompt_tokens = self._extract_actual_prompt_tokens(response)
+            self.session.update_context_metrics(
+                inbound.session_id,
+                actual_prompt_tokens=actual_prompt_tokens,
+                needs_compaction=(
+                    actual_prompt_tokens is not None
+                    and actual_prompt_tokens >= prepared.limits.compact_threshold_tokens
+                ),
+            )
+
+            if response.finish_reason == "error":
+                if (
+                    overflow_retries < 2
+                    and is_context_overflow_error_text(response.content)
+                    and self._compact_session(
+                        inbound=inbound,
+                        provider=provider,
+                        provider_id=active_provider_id,
+                        provider_summary=prepared.provider_summary,
+                        tool_summaries=tool_summaries,
+                        limits=prepared.limits,
+                        aggressive=True,
+                    )
+                ):
+                    overflow_retries += 1
+                    messages = self._rebuild_messages(
+                        inbound=inbound,
+                        provider_summary=prepared.provider_summary,
+                        tool_summaries=tool_summaries,
+                    )
+                    continue
+                final_reply = response.content or final_reply
+                break
 
             assistant_message = {
                 "role": "assistant",
@@ -158,6 +233,268 @@ class AgentRuntime:
             metadata["channel_capabilities"] = list(inbound.capabilities)
         return metadata
 
+    def _prepare_context(
+        self,
+        *,
+        inbound: InboundMessageContext,
+        provider_id: str,
+        provider: Any,
+        provider_summary: str,
+        limits: ContextWindowResolution,
+        tool_summaries: list[str],
+    ) -> PreparedContext:
+        rounds = 0
+        messages = self._rebuild_messages(
+            inbound=inbound,
+            provider_summary=provider_summary,
+            tool_summaries=tool_summaries,
+        )
+        estimated_tokens = self._estimate_prompt_tokens(
+            provider,
+            messages,
+            self.tools.schemas(),
+        )
+        self.session.update_context_metrics(
+            inbound.session_id,
+            estimated_prompt_tokens=estimated_tokens,
+            needs_compaction=estimated_tokens >= limits.compact_threshold_tokens,
+        )
+
+        while (
+            estimated_tokens >= limits.compact_threshold_tokens
+            and rounds < self.config.context_compaction_max_rounds
+        ):
+            did_compact = self._compact_session(
+                inbound=inbound,
+                provider=provider,
+                provider_id=provider_id,
+                provider_summary=provider_summary,
+                tool_summaries=tool_summaries,
+                limits=limits,
+                aggressive=False,
+            )
+            if not did_compact:
+                break
+            rounds += 1
+            messages = self._rebuild_messages(
+                inbound=inbound,
+                provider_summary=provider_summary,
+                tool_summaries=tool_summaries,
+            )
+            estimated_tokens = self._estimate_prompt_tokens(
+                provider,
+                messages,
+                self.tools.schemas(),
+            )
+            self.session.update_context_metrics(
+                inbound.session_id,
+                estimated_prompt_tokens=estimated_tokens,
+                needs_compaction=estimated_tokens >= limits.compact_threshold_tokens,
+            )
+
+        return PreparedContext(
+            messages=messages,
+            provider_summary=provider_summary,
+            limits=limits,
+            estimated_prompt_tokens=estimated_tokens,
+        )
+
+    def _rebuild_messages(
+        self,
+        *,
+        inbound: InboundMessageContext,
+        provider_summary: str,
+        tool_summaries: list[str],
+    ) -> list[dict[str, Any]]:
+        history = self.session.load_active_history(session_id=inbound.session_id)
+        compaction_summary = self.session.load_compaction_summary(inbound.session_id)
+        return self.context_builder.build_messages(
+            history,
+            inbound,
+            tool_summaries,
+            provider_summary,
+            compaction_summary=compaction_summary,
+        )
+
+    def _compact_session(
+        self,
+        *,
+        inbound: InboundMessageContext,
+        provider: Any,
+        provider_id: str,
+        provider_summary: str,
+        tool_summaries: list[str],
+        limits: ContextWindowResolution,
+        aggressive: bool,
+    ) -> bool:
+        candidates = self.session.list_compaction_candidates(session_id=inbound.session_id)
+        chunk = self._pick_compaction_chunk(
+            candidates,
+            limits=limits,
+            aggressive=aggressive,
+        )
+        if not chunk:
+            return False
+
+        previous_summary = self.session.load_compaction_summary(inbound.session_id)
+        summary_messages = self._build_compaction_prompt(previous_summary, chunk)
+        summary_response = provider.chat(messages=summary_messages, tools=None)
+        if summary_response.finish_reason == "error":
+            return False
+        summary_text = (summary_response.content or "").strip()
+        if not summary_text:
+            return False
+
+        self.session.record_compaction(
+            session_id=inbound.session_id,
+            start_message_id=chunk[0]["_message_id"],
+            end_message_id=chunk[-1]["_message_id"],
+            summary=summary_text,
+            message_count=len(chunk),
+            estimated_tokens=sum(
+                estimate_message_tokens(message)
+                for message in [
+                    converted
+                    for converted in (
+                        self.session._to_llm_message(row) for row in chunk
+                    )
+                    if converted is not None
+                ]
+            ),
+            provider_id=provider_id,
+            model_name=getattr(provider, "model_name", None),
+        )
+        self.session.update_context_metrics(
+            inbound.session_id,
+            needs_compaction=False,
+            input_budget_tokens=limits.input_budget_tokens,
+        )
+        return True
+
+    def _pick_compaction_chunk(
+        self,
+        candidates: list[dict[str, Any]],
+        *,
+        limits: ContextWindowResolution,
+        aggressive: bool,
+    ) -> list[dict[str, Any]]:
+        visible = [row for row in candidates if row.get("role") in {"user", "assistant", "tool"}]
+        if not visible:
+            return []
+        preserve_turns = self._resolve_preserve_recent_turns(aggressive=aggressive)
+        user_indexes = [
+            index for index, row in enumerate(visible) if row.get("role") == "user"
+        ]
+        if len(user_indexes) <= preserve_turns:
+            return []
+        preserve_start = user_indexes[-preserve_turns]
+        max_chunk_tokens = max(1024, limits.input_budget_tokens // 2)
+        chunk: list[dict[str, Any]] = []
+        accumulated_tokens = 0
+        for row in visible[:preserve_start]:
+            converted = self.session._to_llm_message(row)
+            estimated = estimate_message_tokens(converted) if converted is not None else 64
+            if chunk and accumulated_tokens + estimated > max_chunk_tokens:
+                break
+            chunk.append(row)
+            accumulated_tokens += estimated
+        while chunk and chunk[-1].get("role") != "assistant":
+            chunk = chunk[:-1]
+        return chunk
+
+    def _resolve_preserve_recent_turns(self, *, aggressive: bool) -> int:
+        base = max(1, self.config.history_limit // 4)
+        capped = min(6, base)
+        if aggressive:
+            return max(1, min(2, capped))
+        return max(2, capped)
+
+    @staticmethod
+    def _build_compaction_prompt(
+        previous_summary: str | None,
+        chunk: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        lines = []
+        for row in chunk:
+            role = str(row.get("role") or "unknown").upper()
+            content = row.get("content")
+            rendered = content if isinstance(content, str) else json.dumps(
+                content, ensure_ascii=False
+            )
+            if row.get("tool_calls"):
+                rendered = (
+                    f"{rendered}\nTool Calls: "
+                    f"{json.dumps(row['tool_calls'], ensure_ascii=False)}"
+                )
+            if row.get("tool_call_id"):
+                rendered = (
+                    f"{rendered}\nTool Call ID: {row.get('tool_call_id')}\n"
+                    f"Tool Name: {row.get('name')}"
+                )
+            lines.append(f"[message_id={row['_message_id']}] {role}: {rendered}")
+
+        prior = previous_summary.strip() if previous_summary else "(none)"
+        prompt = (
+            "Merge the older conversation history into one compact continuation summary.\n"
+            "Preserve:\n"
+            "- the latest user goals and pending asks\n"
+            "- important decisions and constraints\n"
+            "- exact file paths, command names, IDs, model names, and channel details\n"
+            "- unresolved tool results or failures\n"
+            "- active implementation status\n\n"
+            "Be concise but do not lose durable context.\n\n"
+            "## Previous Summary\n"
+            f"{prior}\n\n"
+            "## Messages To Compact\n"
+            f"{chr(10).join(lines)}"
+        )
+        return [
+            {
+                "role": "system",
+                "content": (
+                    "You summarize older agent conversation history so the active "
+                    "context window can stay small without losing continuity."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ]
+
+    @staticmethod
+    def _estimate_prompt_tokens(
+        provider: Any,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+    ) -> int:
+        estimator = getattr(provider, "estimate_prompt_tokens", None)
+        if callable(estimator):
+            try:
+                estimated = estimator(messages, tools)
+                if isinstance(estimated, tuple):
+                    tokens = estimated[0]
+                else:
+                    tokens = estimated
+                if isinstance(tokens, int) and tokens > 0:
+                    return tokens
+            except Exception:
+                pass
+        return estimate_prompt_tokens(messages, tools)
+
+    @staticmethod
+    def _extract_actual_prompt_tokens(response: LLMResponse) -> int | None:
+        usage = response.usage
+        if not isinstance(usage, dict):
+            return None
+        for key in (
+            "prompt_tokens",
+            "input_tokens",
+            "promptTokens",
+            "input",
+        ):
+            value = usage.get(key)
+            if isinstance(value, int) and value > 0:
+                return value
+        return None
+
     def _handle_control_command(
         self,
         inbound: InboundMessageContext,
@@ -206,9 +543,7 @@ class AgentRuntime:
             try:
                 profile = self.providers.get_profile(provider_id)
             except ValueError as exc:
-                provider_description = self.providers.describe(
-                    session_state.provider_id
-                )
+                provider_description = self.providers.describe(session_state.provider_id)
                 return RunTurnResult(
                     reply=str(exc),
                     iterations=0,

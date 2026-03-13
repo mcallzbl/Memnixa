@@ -28,6 +28,22 @@ class SessionState:
 
 
 @dataclass(slots=True)
+class SessionCompaction:
+    """Stored session compaction summary."""
+
+    id: int
+    session_id: str
+    start_message_id: int | None
+    end_message_id: int
+    summary: str
+    message_count: int
+    estimated_tokens: int | None = None
+    provider_id: str | None = None
+    model_name: str | None = None
+    created_at: str | None = None
+
+
+@dataclass(slots=True)
 class SessionStore:
     """SQLite-backed chat history and session metadata."""
 
@@ -71,6 +87,35 @@ class SessionStore:
                     )
                     """
                 )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS session_compactions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        session_id TEXT NOT NULL,
+                        start_message_id INTEGER,
+                        end_message_id INTEGER NOT NULL,
+                        summary TEXT NOT NULL,
+                        message_count INTEGER NOT NULL,
+                        estimated_tokens INTEGER,
+                        provider_id TEXT,
+                        model_name TEXT,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_messages_session_id_id
+                    ON messages (session_id, id)
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_session_compactions_session_id_id
+                    ON session_compactions (session_id, id)
+                    """
+                )
+                connection.commit()
 
     def ensure_session(
         self,
@@ -221,6 +266,223 @@ class SessionStore:
                 )
                 connection.commit()
 
+    def load_active_history(
+        self,
+        *,
+        session_id: str = "main",
+    ) -> list[dict[str, Any]]:
+        """Load all uncompacted messages for one session."""
+        self.ensure_session(session_id)
+        compacted_until_id = self._get_compacted_until_message_id(session_id)
+        with self._lock:
+            with closing(self._connect()) as connection:
+                rows = connection.execute(
+                    """
+                    SELECT payload_json
+                    FROM messages
+                    WHERE session_id = ?
+                      AND (? IS NULL OR id > ?)
+                    ORDER BY id ASC
+                    """,
+                    (session_id, compacted_until_id, compacted_until_id),
+                ).fetchall()
+
+        messages: list[dict[str, Any]] = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            message = self._to_llm_message(payload)
+            if message is not None:
+                messages.append(message)
+        return messages
+
+    def list_compaction_candidates(
+        self,
+        *,
+        session_id: str = "main",
+    ) -> list[dict[str, Any]]:
+        """Return uncompacted stored messages including database ids."""
+        self.ensure_session(session_id)
+        compacted_until_id = self._get_compacted_until_message_id(session_id)
+        with self._lock:
+            with closing(self._connect()) as connection:
+                rows = connection.execute(
+                    """
+                    SELECT id, payload_json
+                    FROM messages
+                    WHERE session_id = ?
+                      AND (? IS NULL OR id > ?)
+                    ORDER BY id ASC
+                    """,
+                    (session_id, compacted_until_id, compacted_until_id),
+                ).fetchall()
+
+        payloads: list[dict[str, Any]] = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            payload["_message_id"] = int(row["id"])
+            payloads.append(payload)
+        return payloads
+
+    def get_latest_compaction(self, session_id: str) -> SessionCompaction | None:
+        """Return the latest compaction summary for one session."""
+        with self._lock:
+            with closing(self._connect()) as connection:
+                row = connection.execute(
+                    """
+                    SELECT
+                        id,
+                        session_id,
+                        start_message_id,
+                        end_message_id,
+                        summary,
+                        message_count,
+                        estimated_tokens,
+                        provider_id,
+                        model_name,
+                        created_at
+                    FROM session_compactions
+                    WHERE session_id = ?
+                    ORDER BY id DESC
+                    LIMIT 1
+                    """,
+                    (session_id,),
+                ).fetchone()
+        if row is None:
+            return None
+        return SessionCompaction(
+            id=int(row["id"]),
+            session_id=str(row["session_id"]),
+            start_message_id=(
+                int(row["start_message_id"])
+                if row["start_message_id"] is not None
+                else None
+            ),
+            end_message_id=int(row["end_message_id"]),
+            summary=str(row["summary"]),
+            message_count=int(row["message_count"]),
+            estimated_tokens=(
+                int(row["estimated_tokens"])
+                if row["estimated_tokens"] is not None
+                else None
+            ),
+            provider_id=str(row["provider_id"]) if row["provider_id"] else None,
+            model_name=str(row["model_name"]) if row["model_name"] else None,
+            created_at=str(row["created_at"]),
+        )
+
+    def load_compaction_summary(self, session_id: str = "main") -> str | None:
+        """Return the latest compaction summary text, if any."""
+        latest = self.get_latest_compaction(session_id)
+        if latest is None:
+            return None
+        return latest.summary
+
+    def record_compaction(
+        self,
+        *,
+        session_id: str,
+        start_message_id: int | None,
+        end_message_id: int,
+        summary: str,
+        message_count: int,
+        estimated_tokens: int | None = None,
+        provider_id: str | None = None,
+        model_name: str | None = None,
+    ) -> SessionCompaction:
+        """Persist one compaction snapshot and advance the active cursor."""
+        now = _utc_now()
+        with self._lock:
+            with closing(self._connect()) as connection:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO session_compactions (
+                        session_id,
+                        start_message_id,
+                        end_message_id,
+                        summary,
+                        message_count,
+                        estimated_tokens,
+                        provider_id,
+                        model_name,
+                        created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session_id,
+                        start_message_id,
+                        end_message_id,
+                        summary,
+                        message_count,
+                        estimated_tokens,
+                        provider_id,
+                        model_name,
+                        now,
+                    ),
+                )
+                connection.commit()
+                compaction_id = int(cursor.lastrowid)
+
+        state = self.get_session_state(session_id)
+        metadata = dict(state.metadata if state else {})
+        metadata.update(
+            {
+                "compacted_until_message_id": end_message_id,
+                "last_compaction_id": compaction_id,
+                "last_compaction_at": now,
+                "needs_compaction": False,
+                "context_compaction_count": int(
+                    metadata.get("context_compaction_count") or 0
+                )
+                + 1,
+            }
+        )
+        self.update_session_state(session_id, metadata=metadata)
+        latest = self.get_latest_compaction(session_id)
+        if latest is not None:
+            return latest
+        return SessionCompaction(
+            id=compaction_id,
+            session_id=session_id,
+            start_message_id=start_message_id,
+            end_message_id=end_message_id,
+            summary=summary,
+            message_count=message_count,
+            estimated_tokens=estimated_tokens,
+            provider_id=provider_id,
+            model_name=model_name,
+            created_at=now,
+        )
+
+    def update_context_metrics(
+        self,
+        session_id: str,
+        *,
+        resolved_context_window_tokens: int | None = None,
+        max_output_tokens: int | None = None,
+        estimated_prompt_tokens: int | None = None,
+        actual_prompt_tokens: int | None = None,
+        input_budget_tokens: int | None = None,
+        needs_compaction: bool | None = None,
+    ) -> SessionState:
+        """Persist latest context-control metrics."""
+        metadata: dict[str, Any] = {}
+        if resolved_context_window_tokens is not None:
+            metadata["resolved_context_window_tokens"] = resolved_context_window_tokens
+        if max_output_tokens is not None:
+            metadata["resolved_max_output_tokens"] = max_output_tokens
+        if estimated_prompt_tokens is not None:
+            metadata["last_estimated_prompt_tokens"] = estimated_prompt_tokens
+        if actual_prompt_tokens is not None:
+            metadata["last_actual_prompt_tokens"] = actual_prompt_tokens
+        if input_budget_tokens is not None:
+            metadata["input_budget_tokens"] = input_budget_tokens
+        if needs_compaction is not None:
+            metadata["needs_compaction"] = needs_compaction
+        if not metadata:
+            return self.get_session_state(session_id) or SessionState(session_id=session_id)
+        metadata["context_metrics_updated_at"] = _utc_now()
+        return self.update_session_state(session_id, metadata=metadata)
+
     def load_history(
         self,
         limit: int = 24,
@@ -336,7 +598,60 @@ class SessionStore:
             "database_path": str(self.path),
             "sessions": sessions,
             "messages": self.list_messages(session_id=session_id, limit=limit),
+            "compactions": self.list_compactions(session_id=session_id),
         }
+
+    def list_compactions(
+        self,
+        *,
+        session_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return stored compaction snapshots."""
+        query = """
+            SELECT
+                id,
+                session_id,
+                start_message_id,
+                end_message_id,
+                summary,
+                message_count,
+                estimated_tokens,
+                provider_id,
+                model_name,
+                created_at
+            FROM session_compactions
+        """
+        params: list[Any] = []
+        if session_id:
+            query += " WHERE session_id = ?"
+            params.append(session_id)
+        query += " ORDER BY id ASC"
+        with self._lock:
+            with closing(self._connect()) as connection:
+                rows = connection.execute(query, params).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "session_id": str(row["session_id"]),
+                "start_message_id": (
+                    int(row["start_message_id"])
+                    if row["start_message_id"] is not None
+                    else None
+                ),
+                "end_message_id": int(row["end_message_id"]),
+                "summary": str(row["summary"]),
+                "message_count": int(row["message_count"]),
+                "estimated_tokens": (
+                    int(row["estimated_tokens"])
+                    if row["estimated_tokens"] is not None
+                    else None
+                ),
+                "provider_id": str(row["provider_id"]) if row["provider_id"] else None,
+                "model_name": str(row["model_name"]) if row["model_name"] else None,
+                "created_at": str(row["created_at"]),
+            }
+            for row in rows
+        ]
 
     @staticmethod
     def _to_llm_message(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -351,3 +666,15 @@ class SessionStore:
             message["tool_call_id"] = row.get("tool_call_id")
             message["name"] = row.get("name")
         return message
+
+    def _get_compacted_until_message_id(self, session_id: str) -> int | None:
+        state = self.get_session_state(session_id)
+        if state is None:
+            return None
+        value = state.metadata.get("compacted_until_message_id")
+        if value in (None, ""):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None

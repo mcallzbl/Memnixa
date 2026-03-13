@@ -8,6 +8,7 @@ from unittest.mock import patch
 from voidbot.agent import AgentRuntime
 from voidbot.config import AppConfig, ProviderConfig
 from voidbot.context import ContextBuilder
+from voidbot.context_window import estimate_prompt_tokens
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.models import LLMResponse, ToolCall
 from voidbot.runtime_env import RuntimeExecutionInfo
@@ -79,6 +80,70 @@ class FakeProviderManager:
         return FakeProvider(profile.model or "(default)", self)
 
 
+class CompactionAwareProvider:
+    def __init__(
+        self,
+        model_name: str,
+        manager: "CompactionProviderManager",
+        *,
+        overflow_once: bool = False,
+    ) -> None:
+        self.model_name = model_name
+        self.manager = manager
+        self.overflow_once = overflow_once
+        self.overflow_emitted = False
+
+    def estimate_prompt_tokens(
+        self, messages: list[dict], tools: list[dict] | None = None
+    ) -> tuple[int, str]:
+        return estimate_prompt_tokens(messages, tools), "test_estimator"
+
+    def chat(
+        self, messages: list[dict], tools: list[dict] | None = None
+    ) -> LLMResponse:
+        first_system = str(messages[0]["content"]) if messages else ""
+        if first_system.startswith("You summarize older agent conversation history"):
+            self.manager.summary_calls += 1
+            return LLMResponse(
+                content=(
+                    "## Decisions\n"
+                    "- Earlier workspace inspection was completed.\n\n"
+                    "## Pending user asks\n"
+                    "- Continue with the latest request."
+                )
+            )
+
+        self.manager.last_messages = messages
+        self.manager.regular_calls += 1
+        if self.overflow_once and not self.overflow_emitted:
+            self.overflow_emitted = True
+            return LLMResponse(
+                content="maximum context length exceeded for this model",
+                finish_reason="error",
+            )
+        return LLMResponse(
+            content=f"Compaction-safe reply from {self.model_name}.",
+            usage={"prompt_tokens": 96, "completion_tokens": 12},
+        )
+
+
+class CompactionProviderManager(FakeProviderManager):
+    def __init__(self, *, overflow_once: bool = False) -> None:
+        super().__init__()
+        self.last_messages: list[dict] = []
+        self.regular_calls = 0
+        self.summary_calls = 0
+        self.provider = CompactionAwareProvider(
+            "model-one",
+            self,
+            overflow_once=overflow_once,
+        )
+
+    def build(self, provider_id: str | None = None) -> CompactionAwareProvider:
+        _ = self.get_profile(provider_id)
+        return self.provider
+
+
 class AgentRuntimeTests(unittest.TestCase):
     def _make_runtime(self, workspace: Path) -> AgentRuntime:
         config = AppConfig(
@@ -91,6 +156,36 @@ class AgentRuntimeTests(unittest.TestCase):
         return AgentRuntime(
             config=config,
             providers=FakeProviderManager(),
+            session=SessionStore(config.storage_path),
+            tools=build_default_tool_registry(workspace),
+            context_builder=ContextBuilder(config),
+        )
+
+    def _make_compaction_runtime(
+        self,
+        workspace: Path,
+        *,
+        overflow_once: bool = False,
+        context_window_tokens: int = 240,
+    ) -> AgentRuntime:
+        config = AppConfig(
+            api_key="test-key",
+            workspace=workspace,
+            database_path=workspace / ".voidbot/voidbot.db",
+            default_provider="1",
+            max_iterations=4,
+            history_limit=8,
+            context_window_tokens=context_window_tokens,
+            max_output_tokens=32,
+            context_safety_margin_tokens=0,
+            context_compaction_max_rounds=2,
+        )
+        provider_manager = CompactionProviderManager(overflow_once=overflow_once)
+        provider_manager.profiles["1"].context_window_tokens = context_window_tokens
+        provider_manager.profiles["1"].max_output_tokens = 32
+        return AgentRuntime(
+            config=config,
+            providers=provider_manager,
             session=SessionStore(config.storage_path),
             tools=build_default_tool_registry(workspace),
             context_builder=ContextBuilder(config),
@@ -312,6 +407,93 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(result.model_name, "model-two")
         self.assertIn("Switched to model 2", switch_result.reply)
         self.assertIn("model-two", result.reply)
+
+    def test_run_turn_compacts_old_history_before_model_call(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime = self._make_compaction_runtime(
+                workspace,
+                context_window_tokens=120,
+            )
+            for index in range(3):
+                runtime.session.append(
+                    {
+                        "role": "user",
+                        "content": f"user-{index} " + ("A" * 720),
+                    },
+                    session_id="main",
+                )
+                runtime.session.append(
+                    {
+                        "role": "assistant",
+                        "content": f"assistant-{index} " + ("B" * 720),
+                    },
+                    session_id="main",
+                )
+
+            result = runtime.run_turn(
+                InboundMessageContext(
+                    session_id="main",
+                    raw_body="continue",
+                    body_for_agent="continue",
+                )
+            )
+            state = runtime.session.get_session_state("main")
+            compactions = runtime.session.list_compactions(session_id="main")
+            provider_manager = runtime.providers
+
+        self.assertEqual(result.reply, "Compaction-safe reply from model-one.")
+        self.assertEqual(len(compactions), 1)
+        self.assertIsNotNone(state)
+        self.assertEqual(state.metadata["context_compaction_count"], 1)
+        self.assertGreater(provider_manager.summary_calls, 0)
+        self.assertEqual(
+            provider_manager.last_messages[1]["role"],
+            "system",
+        )
+        self.assertIn(
+            "Compacted Session Summary",
+            provider_manager.last_messages[1]["content"],
+        )
+
+    def test_context_overflow_error_triggers_compaction_and_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime = self._make_compaction_runtime(
+                workspace,
+                overflow_once=True,
+                context_window_tokens=4000,
+            )
+            for index in range(3):
+                runtime.session.append(
+                    {
+                        "role": "user",
+                        "content": f"user-{index} " + ("C" * 240),
+                    },
+                    session_id="main",
+                )
+                runtime.session.append(
+                    {
+                        "role": "assistant",
+                        "content": f"assistant-{index} " + ("D" * 240),
+                    },
+                    session_id="main",
+                )
+
+            result = runtime.run_turn(
+                InboundMessageContext(
+                    session_id="main",
+                    raw_body="retry after overflow",
+                    body_for_agent="retry after overflow",
+                )
+            )
+            compactions = runtime.session.list_compactions(session_id="main")
+            provider_manager = runtime.providers
+
+        self.assertEqual(result.reply, "Compaction-safe reply from model-one.")
+        self.assertEqual(len(compactions), 1)
+        self.assertGreaterEqual(provider_manager.regular_calls, 2)
+        self.assertEqual(provider_manager.summary_calls, 1)
 
 
 if __name__ == "__main__":

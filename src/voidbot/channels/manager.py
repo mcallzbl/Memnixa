@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 import logging
 import threading
 from typing import Any
@@ -13,6 +12,7 @@ from voidbot.channels.base import BaseChannel, InboundChannelMessage
 from voidbot.channels.typing import create_reply_indicator_callbacks
 from voidbot.config import ChannelsConfig
 from voidbot.gateway.messages import InboundMessageContext
+from voidbot.gateway.run_queue import InMemoryRunQueue
 
 LOGGER = logging.getLogger(__name__)
 
@@ -26,10 +26,12 @@ class ChannelManager:
         channels_config: ChannelsConfig,
         *,
         channel_factories: dict[str, type[BaseChannel]] | None = None,
+        run_queue: InMemoryRunQueue | None = None,
     ) -> None:
         self.runtime = runtime
         self.channels_config = channels_config
         self.channel_factories = channel_factories or self._default_channel_factories()
+        self.run_queue = run_queue or InMemoryRunQueue()
         self.channels: dict[str, BaseChannel] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -97,16 +99,12 @@ class ChannelManager:
         )
         await reply_indicator.on_reply_start()
         try:
-            loop = asyncio.get_running_loop()
-            with ThreadPoolExecutor(
-                max_workers=1,
-                thread_name_prefix="voidbot-channel-turn",
-            ) as executor:
-                result = await loop.run_in_executor(
-                    executor,
-                    self.runtime.run_turn,
-                    inbound,
+            result = await asyncio.wrap_future(
+                self.run_queue.enqueue(
+                    inbound.session_id,
+                    lambda: self.runtime.run_turn(inbound),
                 )
+            )
             reply = result.reply.strip()
             if not reply:
                 return
@@ -265,3 +263,8 @@ class ChannelManager:
             }
             for name, channel in self.channels.items()
         }
+
+    def shutdown(self) -> None:
+        """Stop channel listeners and release queue workers."""
+        self.stop_background()
+        self.run_queue.shutdown(wait=False)

@@ -24,6 +24,7 @@ from voidbot.config import (
 )
 from voidbot.gateway.client import GatewayClient
 from voidbot.gateway.messages import InboundMessageContext
+from voidbot.gateway.run_queue import InMemoryRunQueue
 from voidbot.gateway.server import GatewayApplication, run_gateway_server
 from voidbot.gateway.ui import render_single_turn, run_terminal_loop
 from voidbot.i18n import t
@@ -292,13 +293,19 @@ def run_gateway_command(
     """Run the standalone gateway server."""
     config = load_config(config_path, require_api_key=True)
     app = build_app(config)
-    channel_manager = ChannelManager(app.runtime, config.channels)
+    run_queue = InMemoryRunQueue()
+    channel_manager = ChannelManager(
+        app.runtime,
+        config.channels,
+        run_queue=run_queue,
+    )
     bind_host = host or config.gateway_host
     bind_port = port or config.gateway_port
     run_gateway_server(
         application=GatewayApplication(
             runtime=app.runtime,
             channel_manager=channel_manager,
+            run_queue=run_queue,
         ),
         host=bind_host,
         port=bind_port,

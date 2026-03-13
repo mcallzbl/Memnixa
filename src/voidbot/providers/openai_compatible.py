@@ -9,6 +9,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from voidbot.context_window import estimate_prompt_tokens
 from voidbot.models import LLMResponse, ToolCall
 from voidbot.providers.base import LLMProvider, ProviderSpec
 from voidbot.providers.compat import build_request_payload
@@ -27,6 +28,11 @@ class OpenAICompatibleProvider(LLMProvider):
     @property
     def model_name(self) -> str:
         return self._model_name
+
+    def estimate_prompt_tokens(
+        self, messages: list[dict], tools: list[dict] | None = None
+    ) -> tuple[int, str] | None:
+        return estimate_prompt_tokens(messages, tools), "voidbot_estimator"
 
     def chat(
         self, messages: list[dict], tools: list[dict] | None = None
@@ -93,6 +99,7 @@ class OpenAICompatibleProvider(LLMProvider):
             content=content if isinstance(content, str) else None,
             tool_calls=tool_calls,
             finish_reason=str(choice.get("finish_reason") or "stop"),
+            usage=raw.get("usage") if isinstance(raw.get("usage"), dict) else None,
             raw=raw,
         )
 

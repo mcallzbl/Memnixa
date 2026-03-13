@@ -16,6 +16,8 @@ class ProviderSpec:
     label: str
     default_base_url: str
     default_model: str
+    default_context_window_tokens: int | None = None
+    default_max_output_tokens: int | None = None
 
 
 class LLMProvider(ABC):
@@ -26,6 +28,12 @@ class LLMProvider(ABC):
         self, messages: list[dict], tools: list[dict] | None = None
     ) -> LLMResponse:
         """Execute one chat completion call."""
+
+    def estimate_prompt_tokens(
+        self, messages: list[dict], tools: list[dict] | None = None
+    ) -> tuple[int, str] | None:
+        """Estimate prompt usage for one request if supported."""
+        return None
 
     @property
     @abstractmethod

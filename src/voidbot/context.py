@@ -30,9 +30,10 @@ class ContextBuilder:
         inbound: InboundMessageContext,
         tool_summaries: list[str],
         provider_summary: str,
+        compaction_summary: str | None = None,
     ) -> list[dict]:
         """Build a chat completion message array."""
-        return [
+        messages: list[dict] = [
             {
                 "role": "system",
                 "content": self._build_system_prompt(
@@ -40,10 +41,23 @@ class ContextBuilder:
                     tool_summaries=tool_summaries,
                     provider_summary=provider_summary,
                 ),
-            },
-            *history,
-            {"role": "user", "content": inbound.body_for_agent},
+            }
         ]
+        if compaction_summary:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "## Compacted Session Summary\n"
+                        "The following summary replaces older session turns that were "
+                        "compacted to stay within the context window.\n\n"
+                        f"{compaction_summary}"
+                    ),
+                }
+            )
+        messages.extend(history)
+        messages.append({"role": "user", "content": inbound.body_for_agent})
+        return messages
 
     def _build_system_prompt(
         self,

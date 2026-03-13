@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import tempfile
+import threading
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +72,79 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(runtime.last_inbound.launch_cwd, "/tmp/demo-launch")
         self.assertEqual(runtime.last_inbound.entrypoint_path, "/usr/local/bin/voidbot")
         self.assertEqual(runtime.last_inbound.python_executable, "/usr/bin/python3.12")
+        self.assertIn("queue", application.health())
+        application.shutdown()
+
+    def test_gateway_application_serializes_same_session_requests(self) -> None:
+        @dataclass
+        class BlockingRuntime:
+            config: AppConfig
+
+            def __post_init__(self) -> None:
+                self.active = 0
+                self.max_active = 0
+                self.lock = threading.Lock()
+                self.first_started = threading.Event()
+                self.second_started = threading.Event()
+                self.release_first = threading.Event()
+                self.order: list[str] = []
+
+            def run_turn(self, inbound: InboundMessageContext) -> RunTurnResult:
+                with self.lock:
+                    self.active += 1
+                    self.max_active = max(self.max_active, self.active)
+                    self.order.append(f"start:{inbound.message_id}")
+                if inbound.message_id == "msg-1":
+                    self.first_started.set()
+                    self.release_first.wait(timeout=2)
+                else:
+                    self.second_started.set()
+                with self.lock:
+                    self.active -= 1
+                    self.order.append(f"end:{inbound.message_id}")
+                return RunTurnResult(
+                    reply=f"echo:{inbound.body_for_agent}",
+                    iterations=1,
+                    provider_id="1",
+                    provider_label="Model One",
+                    model_name="model-one",
+                )
+
+        runtime = BlockingRuntime(config=AppConfig(api_key="test-key"))
+        application = GatewayApplication(runtime=runtime)
+        payload_one = {
+            "session_id": "main",
+            "message_id": "msg-1",
+            "body_for_agent": "hello",
+        }
+        payload_two = {
+            "session_id": "main",
+            "message_id": "msg-2",
+            "body_for_agent": "again",
+        }
+        results: list[dict] = []
+
+        thread_one = threading.Thread(
+            target=lambda: results.append(application.run_agent(payload_one))
+        )
+        thread_two = threading.Thread(
+            target=lambda: results.append(application.run_agent(payload_two))
+        )
+        thread_one.start()
+        self.assertTrue(runtime.first_started.wait(timeout=1))
+        thread_two.start()
+        self.assertFalse(runtime.second_started.wait(timeout=0.1))
+        runtime.release_first.set()
+        thread_one.join(timeout=2)
+        thread_two.join(timeout=2)
+
+        self.assertEqual(len(results), 2)
+        self.assertEqual(runtime.max_active, 1)
+        self.assertEqual(
+            runtime.order,
+            ["start:msg-1", "end:msg-1", "start:msg-2", "end:msg-2"],
+        )
+        application.shutdown()
 
     def test_gateway_mode_calls_gateway_client(self) -> None:
         with patch("voidbot.gateway.cli.GatewayClient.run_agent") as run_agent:
