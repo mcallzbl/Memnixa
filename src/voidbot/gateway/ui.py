@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Callable
 
 from prompt_toolkit import PromptSession
@@ -20,7 +19,7 @@ from rich.status import Status
 from rich.table import Table
 from rich.text import Text
 
-from voidbot.config import AppConfig
+from voidbot.config import AppConfig, get_cli_history_path
 
 
 PROMPT_STYLE = Style.from_dict(
@@ -51,8 +50,7 @@ class TerminalUI:
         config: AppConfig | None,
         gateway_url: str | None,
     ) -> "TerminalUI":
-        history_base = config.workspace if config else Path.cwd()
-        history_path = history_base / ".voidbot" / "cli_history"
+        history_path = get_cli_history_path()
         history_path.parent.mkdir(parents=True, exist_ok=True)
         session = PromptSession(
             multiline=True,

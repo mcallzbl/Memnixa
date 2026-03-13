@@ -9,6 +9,117 @@ from pathlib import Path
 from typing import Any
 
 
+def get_voidbot_home() -> Path:
+    """Return the user-level VoidBot home directory."""
+    override = os.getenv("VOIDBOT_HOME")
+    if override:
+        return Path(override).expanduser().resolve()
+    return (Path.home() / ".voidbot").resolve()
+
+
+def get_default_config_path() -> Path:
+    """Return the default config path in the user-level VoidBot home."""
+    return get_voidbot_home() / "config.json"
+
+
+def get_default_session_path() -> Path:
+    """Return the default session transcript path."""
+    return get_voidbot_home() / "session.jsonl"
+
+
+def get_cli_history_path() -> Path:
+    """Return the default CLI history file path."""
+    return get_voidbot_home() / "cli_history"
+
+
+def ensure_voidbot_home() -> Path:
+    """Create the user-level VoidBot home if needed."""
+    path = get_voidbot_home()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def build_example_config() -> dict[str, Any]:
+    """Return the built-in example config template."""
+    return {
+        "provider": "zhipu_coding_plan",
+        "api_key": "YOUR_API_KEY",
+        "api_base": "https://open.bigmodel.cn/api/coding/paas/v4",
+        "model": "glm-4.7",
+        "workspace": ".",
+        "session_file": "~/.voidbot/session.jsonl",
+        "max_iterations": 8,
+        "history_limit": 24,
+        "system_prompt": (
+            "You are VoidBot, a concise coding agent. "
+            "Use tools when needed, cite tool results plainly, "
+            "and finish once the task is complete."
+        ),
+        "gateway_host": "127.0.0.1",
+        "gateway_port": 8787,
+        "gateway_url": "http://127.0.0.1:8787",
+        "cli_via": "local",
+        "channels": {
+            "feishu": {
+                "enabled": False,
+                "app_id": "YOUR_FEISHU_APP_ID",
+                "app_secret": "YOUR_FEISHU_APP_SECRET",
+                "group_policy": "mention",
+            },
+            "qq": {
+                "enabled": False,
+                "app_id": "YOUR_QQ_APP_ID",
+                "secret": "YOUR_QQ_SECRET",
+            },
+        },
+    }
+
+
+def merge_missing_fields(
+    current: dict[str, Any],
+    example: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Merge missing keys from *example* into *current* recursively."""
+    merged = dict(current)
+    added_paths: list[str] = []
+
+    for key, example_value in example.items():
+        if key not in merged:
+            merged[key] = example_value
+            added_paths.append(key)
+            continue
+
+        current_value = merged[key]
+        if isinstance(current_value, dict) and isinstance(example_value, dict):
+            nested, nested_paths = merge_missing_fields(current_value, example_value)
+            merged[key] = nested
+            added_paths.extend([f"{key}.{path}" for path in nested_paths])
+
+    return merged, added_paths
+
+
+def sync_default_config() -> tuple[Path, bool, list[str]]:
+    """Create or incrementally update the user-level config file."""
+    ensure_voidbot_home()
+    config_path = get_default_config_path()
+    example = build_example_config()
+    created = not config_path.exists()
+
+    current: dict[str, Any] = {}
+    if config_path.exists():
+        loaded = json.loads(config_path.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError("default config must be a JSON object")
+        current = loaded
+
+    merged, added_paths = merge_missing_fields(current, example)
+    config_path.write_text(
+        json.dumps(merged, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return config_path, created, added_paths
+
+
 @dataclass(slots=True)
 class FeishuChannelConfig:
     """Feishu channel configuration."""
@@ -80,7 +191,7 @@ class AppConfig:
     api_base: str | None = None
     model: str | None = None
     workspace: Path = Path(".")
-    session_file: Path = Path(".voidbot/session.jsonl")
+    session_file: Path = field(default_factory=get_default_session_path)
     max_iterations: int = 8
     history_limit: int = 24
     system_prompt: str | None = None
@@ -95,7 +206,7 @@ class AppConfig:
     def from_mapping(cls, data: dict[str, Any]) -> "AppConfig":
         """Build config from a user mapping."""
         workspace = Path(data.get("workspace") or ".").expanduser().resolve()
-        session_value = data.get("session_file") or ".voidbot/session.jsonl"
+        session_value = data.get("session_file") or str(get_default_session_path())
         session_file = Path(session_value).expanduser()
         if not session_file.is_absolute():
             session_file = workspace / session_file
@@ -132,9 +243,12 @@ def load_config(
     if config_path:
         path = Path(config_path).expanduser().resolve()
     else:
-        default_path = Path("config.json")
-        if default_path.exists():
-            path = default_path.resolve()
+        current_dir_path = Path("config.json")
+        user_home_path = get_default_config_path()
+        if current_dir_path.exists():
+            path = current_dir_path.resolve()
+        elif user_home_path.exists():
+            path = user_home_path
 
     if path:
         payload = json.loads(path.read_text(encoding="utf-8"))

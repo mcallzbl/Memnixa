@@ -30,6 +30,7 @@ Responsibilities:
 - Accept HTTP requests and forward them to the same runtime implementation
 - Accept Feishu and QQ messages and route them through the same runtime
 - Send the final agent reply back to the originating channel
+- Manage the user-level `~/.voidbot` home, including config sync and CLI history
 
 ### 2. Runtime
 
@@ -112,6 +113,13 @@ Feishu / QQ message
   -> InboundMessageContext(session_id=<channel>:<chat>)
   -> AgentRuntime.run_turn()
   -> channel.send_text()
+```
+
+```text
+voidbot config sync
+  -> built-in example config
+  -> merge missing fields into ~/.voidbot/config.json
+  -> preserve unknown/custom user fields
 ```
 
 ## Why This Matches openclaw + nanobot

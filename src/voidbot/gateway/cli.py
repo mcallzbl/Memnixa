@@ -7,7 +7,13 @@ from pathlib import Path
 
 from voidbot.app import build_app
 from voidbot.channels.manager import ChannelManager
-from voidbot.config import AppConfig, load_config
+from voidbot.config import (
+    AppConfig,
+    get_default_config_path,
+    get_voidbot_home,
+    load_config,
+    sync_default_config,
+)
 from voidbot.gateway.client import GatewayClient
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.server import GatewayApplication, run_gateway_server
@@ -38,6 +44,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gateway_parser.add_argument("--host", help="Gateway bind host")
     gateway_parser.add_argument("--port", type=int, help="Gateway bind port")
+
+    config_parser = subparsers.add_parser(
+        "config",
+        help="Manage the user-level VoidBot config in ~/.voidbot",
+    )
+    config_subparsers = config_parser.add_subparsers(
+        dest="config_command",
+        required=True,
+    )
+    sync_parser = config_subparsers.add_parser(
+        "sync",
+        help="Create or incrementally update ~/.voidbot/config.json from the example template",
+    )
+    sync_parser.add_argument(
+        "--path",
+        action="store_true",
+        help="Print the target config path after syncing",
+    )
     return parser
 
 
@@ -61,10 +85,20 @@ def main() -> None:
             host=args.host,
             port=args.port,
         )
+        return
+    if args.command == "config" and args.config_command == "sync":
+        run_config_sync_command(show_path=args.path)
 
 
 def _add_agent_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--config", type=Path, help="Path to a JSON config file")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        help=(
+            "Path to a JSON config file. "
+            f"Default lookup: ./config.json, then {get_default_config_path()}"
+        ),
+    )
     parser.add_argument("--message", "-m", help="Send one message and exit")
     parser.add_argument(
         "--via",
@@ -145,6 +179,21 @@ def run_gateway_command(
         host=bind_host,
         port=bind_port,
     )
+
+
+def run_config_sync_command(*, show_path: bool) -> None:
+    """Create or incrementally update the default user-level config."""
+    config_path, created, added_paths = sync_default_config()
+    verb = "created" if created else "updated"
+    print(f"VoidBot config {verb}: {config_path}")
+    if added_paths:
+        print("Added missing fields:")
+        for path in added_paths:
+            print(f"  - {path}")
+    else:
+        print("No missing fields were added.")
+    if show_path:
+        print(f"VoidBot home: {get_voidbot_home()}")
 
 
 def _run_one_turn(

@@ -4,7 +4,7 @@
   "api_base": "https://open.bigmodel.cn/api/coding/paas/v4",
   "model": "glm-4.7",
   "workspace": ".",
-  "session_file": ".voidbot/session.jsonl",
+  "session_file": "~/.voidbot/session.jsonl",
   "max_iterations": 8,
   "history_limit": 24,
   "system_prompt": "You are VoidBot, a concise coding agent. Use tools when needed, cite tool results plainly, and finish once the task is complete.",

@@ -56,33 +56,46 @@ See [docs/architecture.md](docs/architecture.md) for the layer breakdown and mes
 
 You can also start from [config.example.json](config.example.json).
 
-2. Put your real config in `config.json` in the current directory.
+2. Sync the default user config into `~/.voidbot/config.json`:
 
-3. Start the CLI directly:
+```bash
+uv run voidbot config sync
+```
+
+This command is incremental:
+
+- it creates `~/.voidbot/config.json` if it does not exist
+- it adds new fields from the latest example template
+- it does not delete your custom fields
+- it does not overwrite values you already filled in
+
+3. Edit `~/.voidbot/config.json` with your real values.
+
+4. Start the CLI directly:
 
 ```bash
 uv run voidbot
 ```
 
-4. Run one turn locally:
+5. Run one turn locally:
 
 ```bash
 uv run voidbot --message "Summarize this repository"
 ```
 
-5. Start the standalone gateway:
+6. Start the standalone gateway:
 
 ```bash
 uv run voidbot gateway
 ```
 
-6. Call the agent through the HTTP gateway:
+7. Call the agent through the HTTP gateway:
 
 ```bash
 uv run voidbot --via gateway --message "Summarize this repository"
 ```
 
-7. Run interactive mode with automatic fallback:
+8. Run interactive mode with automatic fallback:
 
 ```bash
 uv run voidbot --via auto
@@ -147,6 +160,27 @@ Platform notes:
 - Feishu: enable bot capability and subscribe to `im.message.receive_v1`.
 - QQ: enable C2C messages and group `@bot` messages for the app.
 - Every Feishu or QQ chat is mapped to its own `session_id`, so contexts do not leak across chats.
+
+## User Home Layout
+
+VoidBot now keeps user-level state under `~/.voidbot` by default.
+
+- `~/.voidbot/config.json`: default config file
+- `~/.voidbot/session.jsonl`: default transcript base file
+- `~/.voidbot/cli_history`: interactive CLI input history
+
+Config lookup order without `--config`:
+
+1. `./config.json`
+2. `~/.voidbot/config.json`
+
+Useful command:
+
+```bash
+uv run voidbot config sync
+```
+
+This command analyzes the existing JSON structure and only adds missing fields from the latest example config.
 
 ## Notes
 

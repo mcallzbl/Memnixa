@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import io
 import unittest
 from dataclasses import dataclass
 from unittest.mock import patch
 
 from voidbot.config import AppConfig
-from voidbot.gateway.cli import _run_one_turn
+from voidbot.gateway.cli import _run_one_turn, build_parser, run_config_sync_command
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.server import GatewayApplication
 from voidbot.models import RunTurnResult
@@ -115,6 +116,30 @@ class GatewayTests(unittest.TestCase):
                 )
 
         run_via_gateway.assert_called_once()
+
+    def test_config_sync_command_is_exposed_in_parser(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(["config", "sync"])
+
+        self.assertEqual(args.command, "config")
+        self.assertEqual(args.config_command, "sync")
+
+    def test_config_sync_command_prints_added_fields(self) -> None:
+        buffer = io.StringIO()
+        with patch(
+            "voidbot.gateway.cli.sync_default_config",
+            return_value=(
+                AppConfig().session_file.parent / "config.json",
+                False,
+                ["provider"],
+            ),
+        ):
+            with patch("sys.stdout", buffer):
+                run_config_sync_command(show_path=False)
+
+        output = buffer.getvalue()
+        self.assertIn("VoidBot config updated", output)
+        self.assertIn("provider", output)
 
 
 if __name__ == "__main__":
