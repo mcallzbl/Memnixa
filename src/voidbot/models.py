@@ -49,3 +49,6 @@ class RunTurnResult:
     reply: str
     iterations: int
     tool_events: list[dict[str, Any]] = field(default_factory=list)
+    provider_id: str | None = None
+    provider_label: str | None = None
+    model_name: str | None = None

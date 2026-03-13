@@ -62,9 +62,16 @@ class ChannelManagerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             config = AppConfig.from_mapping(
                 {
-                    "api_key": "test-key",
+                    "default_provider": "1",
+                    "providers": [
+                        {
+                            "id": "1",
+                            "preset": "openai_chatgpt",
+                            "api_key": "test-key",
+                        }
+                    ],
                     "workspace": temp_dir,
-                    "session_file": str(Path(temp_dir) / ".voidbot/session.jsonl"),
+                    "database_path": str(Path(temp_dir) / ".voidbot/voidbot.db"),
                     "channels": {
                         "feishu": {
                             "enabled": True,

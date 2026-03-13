@@ -8,29 +8,50 @@ from voidbot.config import AppConfig
 from voidbot.context import ContextBuilder
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.models import RunTurnResult
-from voidbot.providers.base import LLMProvider
-from voidbot.session import SessionStore
+from voidbot.providers.manager import ProviderManager
+from voidbot.session import SessionState, SessionStore
 from voidbot.tools.base import ToolRegistry
 
 
 @dataclass(slots=True)
 class AgentRuntime:
-    """Single-session runtime."""
+    """Session-aware runtime."""
 
     config: AppConfig
-    provider: LLMProvider
+    providers: ProviderManager
     session: SessionStore
     tools: ToolRegistry
     context_builder: ContextBuilder
 
     def run_turn(self, inbound: InboundMessageContext) -> RunTurnResult:
         """Run one user turn through the tool loop."""
+        session_state = self.session.ensure_session(
+            inbound.session_id,
+            provider_id=self.config.default_provider,
+        )
+        command_result = self._handle_control_command(inbound, session_state)
+        if command_result is not None:
+            return command_result
+
+        active_provider_id = session_state.provider_id or self.config.default_provider
+        provider_description = self.providers.describe(active_provider_id)
         history = self.session.load_history(
             limit=self.config.history_limit,
             session_id=inbound.session_id,
         )
         tool_summaries = self.tools.summaries()
-        messages = self.context_builder.build_messages(history, inbound, tool_summaries)
+        provider_summary = (
+            f"{provider_description['id']} / "
+            f"{provider_description['label']} / "
+            f"{provider_description['model']}"
+        )
+        messages = self.context_builder.build_messages(
+            history,
+            inbound,
+            tool_summaries,
+            provider_summary,
+        )
+        provider = self.providers.build(active_provider_id)
 
         self.session.append(
             {
@@ -40,6 +61,7 @@ class AgentRuntime:
                 "message_id": inbound.message_id,
                 "raw_body": inbound.raw_body,
                 "session_id": inbound.session_id,
+                "provider_id": active_provider_id,
             },
             session_id=inbound.session_id,
         )
@@ -50,11 +72,13 @@ class AgentRuntime:
 
         while iteration < self.config.max_iterations:
             iteration += 1
-            response = self.provider.chat(messages=messages, tools=self.tools.schemas())
+            response = provider.chat(messages=messages, tools=self.tools.schemas())
 
             assistant_message = {
                 "role": "assistant",
                 "content": response.content,
+                "provider_id": active_provider_id,
+                "model_name": provider.model_name,
             }
             if response.has_tool_calls:
                 assistant_message["tool_calls"] = [
@@ -81,6 +105,7 @@ class AgentRuntime:
                     "tool_call_id": tool_call.id,
                     "name": tool_call.name,
                     "run_id": inbound.run_id,
+                    "provider_id": active_provider_id,
                     "content": self.tools.stringify_result(
                         tool_call.name,
                         tool_call.arguments,
@@ -95,5 +120,119 @@ class AgentRuntime:
             )
 
         return RunTurnResult(
-            reply=final_reply, iterations=iteration, tool_events=tool_events
+            reply=final_reply,
+            iterations=iteration,
+            tool_events=tool_events,
+            provider_id=provider_description["id"],
+            provider_label=provider_description["label"],
+            model_name=provider.model_name,
         )
+
+    def _handle_control_command(
+        self,
+        inbound: InboundMessageContext,
+        session_state: SessionState,
+    ) -> RunTurnResult | None:
+        """Handle built-in slash commands without calling the model."""
+        text = inbound.body_for_agent.strip()
+        if text == "/models":
+            description = self._format_models(session_state.provider_id)
+            self._record_control_command(
+                inbound,
+                command_text=text,
+                reply_text=description,
+                provider_id=session_state.provider_id or self.config.default_provider,
+            )
+            provider_description = self.providers.describe(session_state.provider_id)
+            return RunTurnResult(
+                reply=description,
+                iterations=0,
+                provider_id=provider_description["id"],
+                provider_label=provider_description["label"],
+                model_name=provider_description["model"],
+            )
+
+        if text.startswith("/use "):
+            provider_id = text.removeprefix("/use ").strip()
+            if not provider_id:
+                return None
+            try:
+                profile = self.providers.get_profile(provider_id)
+            except ValueError as exc:
+                provider_description = self.providers.describe(
+                    session_state.provider_id
+                )
+                return RunTurnResult(
+                    reply=str(exc),
+                    iterations=0,
+                    provider_id=provider_description["id"],
+                    provider_label=provider_description["label"],
+                    model_name=provider_description["model"],
+                )
+            state = self.session.update_session_state(
+                inbound.session_id,
+                provider_id=profile.id,
+            )
+            reply = (
+                f"已切换到模型 {profile.id}: "
+                f"{profile.label or profile.preset} / {profile.model or '(default)'}"
+            )
+            self._record_control_command(
+                inbound,
+                command_text=text,
+                reply_text=reply,
+                provider_id=state.provider_id or profile.id,
+            )
+            provider_description = self.providers.describe(state.provider_id)
+            return RunTurnResult(
+                reply=reply,
+                iterations=0,
+                provider_id=provider_description["id"],
+                provider_label=provider_description["label"],
+                model_name=provider_description["model"],
+            )
+
+        return None
+
+    def _record_control_command(
+        self,
+        inbound: InboundMessageContext,
+        *,
+        command_text: str,
+        reply_text: str,
+        provider_id: str,
+    ) -> None:
+        self.session.append(
+            {
+                "role": "command",
+                "content": command_text,
+                "run_id": inbound.run_id,
+                "message_id": inbound.message_id,
+                "provider_id": provider_id,
+            },
+            session_id=inbound.session_id,
+        )
+        self.session.append(
+            {
+                "role": "system",
+                "content": reply_text,
+                "run_id": inbound.run_id,
+                "message_id": inbound.message_id,
+                "provider_id": provider_id,
+            },
+            session_id=inbound.session_id,
+        )
+
+    def _format_models(self, active_provider_id: str | None) -> str:
+        current_id = active_provider_id or self.config.default_provider
+        lines = ["可用模型列表:"]
+        for profile in self.providers.list_profiles():
+            description = self.providers.describe(profile.id)
+            marker = "*" if description["id"] == current_id else " "
+            lines.append(
+                f"{marker} {description['id']}. "
+                f"{description['label']} "
+                f"[preset={description['preset']}, model={description['model']}]"
+            )
+        lines.append("使用 `/use <id>` 可切换当前会话的模型。")
+        return "\n".join(lines)

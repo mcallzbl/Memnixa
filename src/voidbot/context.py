@@ -22,9 +22,14 @@ class ContextBuilder:
         history: list[dict],
         inbound: InboundMessageContext,
         tool_summaries: list[str],
+        provider_summary: str,
     ) -> list[dict]:
         """Build a chat completion message array."""
-        runtime_block = self._build_runtime_block(inbound, tool_summaries)
+        runtime_block = self._build_runtime_block(
+            inbound,
+            tool_summaries,
+            provider_summary,
+        )
         return [
             {"role": "system", "content": self._build_system_prompt()},
             *history,
@@ -49,6 +54,7 @@ class ContextBuilder:
         self,
         inbound: InboundMessageContext,
         tool_summaries: list[str],
+        provider_summary: str,
     ) -> str:
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         tool_text = (
@@ -64,6 +70,7 @@ class ContextBuilder:
             f"Run ID: {inbound.run_id}\n"
             f"Message ID: {inbound.message_id}\n"
             f"Received At: {inbound.received_at}\n"
+            f"Provider: {provider_summary}\n"
             "Available Tools:\n"
             f"{tool_text}\n\n"
             "Workspace Instructions:\n"

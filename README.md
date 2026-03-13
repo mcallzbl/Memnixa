@@ -4,7 +4,7 @@ VoidBot is a minimal Python agent runtime designed around three ideas:
 
 - Borrow the lightweight execution loop and session persistence style from `nanobot`.
 - Borrow the provider compatibility and gateway/runtime separation from `openclaw`.
-- Keep the first version small: direct CLI or standalone gateway, OpenAI-compatible model calls, tool loop.
+- Keep the first version small: direct CLI or standalone gateway, provider compatibility, tool loop, and persistent session state.
 
 ## Architecture
 
@@ -12,9 +12,9 @@ VoidBot is a minimal Python agent runtime designed around three ideas:
 CLI Agent
   -> AgentRuntime
     -> ContextBuilder
-    -> SessionStore
+    -> SQLite SessionStore
     -> ToolRegistry
-    -> ProviderRegistry
+    -> ProviderManager
       -> OpenAI Compatible Provider
 
 Gateway Server
@@ -34,7 +34,9 @@ See [docs/architecture.md](docs/architecture.md) for the layer breakdown and mes
 - Execute tools and feed tool results back into the model loop
 - Run as a direct CLI agent or through a standalone gateway process
 - Let the standalone gateway listen on HTTP, Feishu, and QQ at the same time
+- Persist sessions, messages, and session metadata in SQLite
 - Isolate transcript history by `session_id`, so each chat keeps its own context
+- Support multiple configured model endpoints and switch per session
 - Support provider presets for:
   - `openai_chatgpt`
   - `zhipu_coding_plan`
@@ -69,46 +71,63 @@ This command is incremental:
 - it does not delete your custom fields
 - it does not overwrite values you already filled in
 
-3. Edit `~/.voidbot/config.json` with your real values.
+3. Check or open the config path when needed:
 
-4. Start the CLI directly:
+```bash
+uv run voidbot config path
+uv run voidbot config open
+```
+
+4. Edit `~/.voidbot/config.json` with your real values.
+
+5. Start the CLI directly:
 
 ```bash
 uv run voidbot
 ```
 
-5. Run one turn locally:
+6. Run one turn locally:
 
 ```bash
 uv run voidbot --message "Summarize this repository"
 ```
 
-6. Start the standalone gateway:
+7. Start the standalone gateway:
 
 ```bash
 uv run voidbot gateway
 ```
 
-7. Call the agent through the HTTP gateway:
+8. Call the agent through the HTTP gateway:
 
 ```bash
 uv run voidbot --via gateway --message "Summarize this repository"
 ```
 
-8. Run interactive mode with automatic fallback:
+9. Run interactive mode with automatic fallback:
 
 ```bash
 uv run voidbot --via auto
 ```
 
+10. Inspect stored SQLite data:
+
+```bash
+uv run voidbot data dump
+```
+
 ## Config Fields
 
-- `provider`: provider preset name
-- `api_key`: provider API key
-- `api_base`: optional override for the provider base URL
-- `model`: optional override for the model ID
+- `default_provider`: default provider id for new sessions
+- `providers`: a list of configured model endpoints
+- `providers[].id`: stable numeric or string id used for switching
+- `providers[].preset`: provider preset name
+- `providers[].api_key`: provider API key
+- `providers[].api_base`: optional base URL override
+- `providers[].model`: optional model override
+- `providers[].label`: optional display name
 - `workspace`: workspace path used by tools and context
-- `session_file`: optional JSONL transcript path
+- `database_path`: optional SQLite database path
 - `max_iterations`: max tool-call rounds in one turn
 - `history_limit`: number of previous messages to include
 - `system_prompt`: optional custom system prompt
@@ -160,13 +179,39 @@ Platform notes:
 - Feishu: enable bot capability and subscribe to `im.message.receive_v1`.
 - QQ: enable C2C messages and group `@bot` messages for the app.
 - Every Feishu or QQ chat is mapped to its own `session_id`, so contexts do not leak across chats.
+- Model switching is stored per session, so each chat can stay on its own provider.
+
+## Model Switching
+
+Each configured provider has an `id`, for example:
+
+```json
+{
+  "default_provider": "1",
+  "providers": [
+    { "id": "1", "preset": "zhipu_coding_plan", "api_key": "...", "model": "glm-4.7" },
+    { "id": "2", "preset": "openai_chatgpt", "api_key": "...", "model": "gpt-4.1-mini" }
+  ]
+}
+```
+
+Inside a conversation, you can switch the current session model dynamically:
+
+```text
+/models
+/use 2
+```
+
+- `/models` lists all configured providers
+- `/use <id>` switches only the current session
+- The selected provider id is stored in SQLite session metadata
 
 ## User Home Layout
 
 VoidBot now keeps user-level state under `~/.voidbot` by default.
 
 - `~/.voidbot/config.json`: default config file
-- `~/.voidbot/session.jsonl`: default transcript base file
+- `~/.voidbot/voidbot.db`: SQLite database for sessions, metadata, and messages
 - `~/.voidbot/cli_history`: interactive CLI input history
 
 Config lookup order without `--config`:
@@ -181,6 +226,13 @@ uv run voidbot config sync
 ```
 
 This command analyzes the existing JSON structure and only adds missing fields from the latest example config.
+
+Useful data command:
+
+```bash
+uv run voidbot data dump
+uv run voidbot data dump --session-id main
+```
 
 ## Notes
 

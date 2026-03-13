@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 from voidbot.app import build_app
 from voidbot.channels.manager import ChannelManager
@@ -18,29 +22,35 @@ from voidbot.gateway.client import GatewayClient
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.server import GatewayApplication, run_gateway_server
 from voidbot.gateway.ui import render_single_turn, run_terminal_loop
+from voidbot.session import SessionStore
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI parser."""
     parser = argparse.ArgumentParser(
-        prog="voidbot", description="VoidBot CLI and gateway"
+        prog="voidbot",
+        description="VoidBot CLI, gateway, config, and data tools",
     )
     _add_agent_arguments(parser)
     subparsers = parser.add_subparsers(dest="command", required=False)
 
     agent_parser = subparsers.add_parser(
-        "agent", help="Run the agent locally or via gateway"
+        "agent",
+        help="Run the agent locally or via gateway",
     )
     _add_agent_arguments(agent_parser)
 
     chat_parser = subparsers.add_parser(
-        "chat", help="Backward-compatible alias of agent"
+        "chat",
+        help="Backward-compatible alias of agent",
     )
     _add_agent_arguments(chat_parser)
 
     gateway_parser = subparsers.add_parser("gateway", help="Run the gateway server")
     gateway_parser.add_argument(
-        "--config", type=Path, help="Path to a JSON config file"
+        "--config",
+        type=Path,
+        help=_config_help_text(),
     )
     gateway_parser.add_argument("--host", help="Gateway bind host")
     gateway_parser.add_argument("--port", type=int, help="Gateway bind port")
@@ -62,6 +72,42 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print the target config path after syncing",
     )
+    config_subparsers.add_parser(
+        "path",
+        help="Print the default user-level config path",
+    )
+    config_subparsers.add_parser(
+        "open",
+        help="Open the default config file with the system default application",
+    )
+
+    data_parser = subparsers.add_parser(
+        "data",
+        help="Inspect the SQLite-backed stored sessions and messages",
+    )
+    data_subparsers = data_parser.add_subparsers(
+        dest="data_command",
+        required=True,
+    )
+    dump_parser = data_subparsers.add_parser(
+        "dump",
+        help="Print stored sessions and messages from the SQLite database",
+    )
+    dump_parser.add_argument(
+        "--config",
+        type=Path,
+        help=_config_help_text(),
+    )
+    dump_parser.add_argument(
+        "--session-id",
+        help="Optional session id filter",
+    )
+    dump_parser.add_argument(
+        "--limit",
+        type=int,
+        help="Limit the number of returned messages",
+    )
+
     return parser
 
 
@@ -86,18 +132,36 @@ def main() -> None:
             port=args.port,
         )
         return
-    if args.command == "config" and args.config_command == "sync":
-        run_config_sync_command(show_path=args.path)
+    if args.command == "config":
+        if args.config_command == "sync":
+            run_config_sync_command(show_path=args.path)
+            return
+        if args.config_command == "path":
+            run_config_path_command()
+            return
+        if args.config_command == "open":
+            run_config_open_command()
+            return
+    if args.command == "data" and args.data_command == "dump":
+        run_data_dump_command(
+            config_path=args.config,
+            session_id=args.session_id,
+            limit=args.limit,
+        )
+
+
+def _config_help_text() -> str:
+    return (
+        "Path to a JSON config file. "
+        f"Default lookup: ./config.json, then {get_default_config_path()}"
+    )
 
 
 def _add_agent_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--config",
         type=Path,
-        help=(
-            "Path to a JSON config file. "
-            f"Default lookup: ./config.json, then {get_default_config_path()}"
-        ),
+        help=_config_help_text(),
     )
     parser.add_argument("--message", "-m", help="Send one message and exit")
     parser.add_argument(
@@ -107,7 +171,8 @@ def _add_agent_arguments(parser: argparse.ArgumentParser) -> None:
         help="Choose how the CLI reaches the agent runtime.",
     )
     parser.add_argument(
-        "--gateway-url", help="Gateway base URL, e.g. http://127.0.0.1:8787"
+        "--gateway-url",
+        help="Gateway base URL, e.g. http://127.0.0.1:8787",
     )
     parser.add_argument("--gateway-host", help="Gateway host override")
     parser.add_argument("--gateway-port", type=int, help="Gateway port override")
@@ -196,6 +261,42 @@ def run_config_sync_command(*, show_path: bool) -> None:
         print(f"VoidBot home: {get_voidbot_home()}")
 
 
+def run_config_path_command() -> None:
+    """Print the default user-level config path."""
+    print(get_default_config_path())
+
+
+def run_config_open_command() -> None:
+    """Open the default config file."""
+    config_path, _, _ = sync_default_config()
+    _open_path(config_path)
+    print(f"Opened {config_path}")
+
+
+def run_data_dump_command(
+    *,
+    config_path: Path | None,
+    session_id: str | None,
+    limit: int | None,
+) -> None:
+    """Print stored SQLite data."""
+    config = load_config(config_path, require_api_key=False)
+    store = SessionStore(config.storage_path)
+    payload = store.dump_data(session_id=session_id, limit=limit)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _open_path(path: Path) -> None:
+    """Open a path with the platform default application."""
+    if os.name == "nt":
+        os.startfile(path)  # type: ignore[attr-defined]
+        return
+    if sys.platform == "darwin":
+        subprocess.Popen(["/usr/bin/open", str(path)])
+        return
+    subprocess.Popen(["/usr/bin/xdg-open", str(path)])
+
+
 def _run_one_turn(
     *,
     message: str,
@@ -238,6 +339,9 @@ def _run_local(inbound: InboundMessageContext, config: AppConfig | None) -> dict
         "reply": result.reply,
         "iterations": result.iterations,
         "tool_events": result.tool_events,
+        "provider_id": result.provider_id,
+        "provider_label": result.provider_label,
+        "model_name": result.model_name,
     }
 
 

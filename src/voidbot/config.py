@@ -22,9 +22,9 @@ def get_default_config_path() -> Path:
     return get_voidbot_home() / "config.json"
 
 
-def get_default_session_path() -> Path:
-    """Return the default session transcript path."""
-    return get_voidbot_home() / "session.jsonl"
+def get_default_database_path() -> Path:
+    """Return the default SQLite database path."""
+    return get_voidbot_home() / "voidbot.db"
 
 
 def get_cli_history_path() -> Path:
@@ -39,15 +39,119 @@ def ensure_voidbot_home() -> Path:
     return path
 
 
+@dataclass(slots=True)
+class ProviderConfig:
+    """One configured model endpoint."""
+
+    id: str
+    preset: str
+    api_key: str = ""
+    api_base: str | None = None
+    model: str | None = None
+    label: str | None = None
+
+    @classmethod
+    def from_mapping(
+        cls,
+        data: dict[str, Any],
+        *,
+        fallback_id: int,
+    ) -> "ProviderConfig":
+        return cls(
+            id=str(data.get("id") or fallback_id),
+            preset=str(data.get("preset") or data.get("provider") or "openai_chatgpt"),
+            api_key=str(data.get("api_key") or ""),
+            api_base=str(data["api_base"]) if data.get("api_base") else None,
+            model=str(data["model"]) if data.get("model") else None,
+            label=str(data["label"]) if data.get("label") else None,
+        )
+
+
+@dataclass(slots=True)
+class FeishuChannelConfig:
+    """Feishu channel configuration."""
+
+    enabled: bool = False
+    app_id: str = ""
+    app_secret: str = ""
+    encrypt_key: str | None = None
+    verification_token: str | None = None
+    group_policy: str = "mention"
+
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any] | None) -> "FeishuChannelConfig":
+        payload = data or {}
+        return cls(
+            enabled=bool(payload.get("enabled", False)),
+            app_id=str(payload.get("app_id") or ""),
+            app_secret=str(payload.get("app_secret") or ""),
+            encrypt_key=str(payload["encrypt_key"])
+            if payload.get("encrypt_key")
+            else None,
+            verification_token=str(payload["verification_token"])
+            if payload.get("verification_token")
+            else None,
+            group_policy=str(payload.get("group_policy") or "mention"),
+        )
+
+
+@dataclass(slots=True)
+class QQChannelConfig:
+    """QQ channel configuration."""
+
+    enabled: bool = False
+    app_id: str = ""
+    secret: str = ""
+
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any] | None) -> "QQChannelConfig":
+        payload = data or {}
+        return cls(
+            enabled=bool(payload.get("enabled", False)),
+            app_id=str(payload.get("app_id") or ""),
+            secret=str(payload.get("secret") or ""),
+        )
+
+
+@dataclass(slots=True)
+class ChannelsConfig:
+    """Gateway channel settings."""
+
+    feishu: FeishuChannelConfig = field(default_factory=FeishuChannelConfig)
+    qq: QQChannelConfig = field(default_factory=QQChannelConfig)
+
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any] | None) -> "ChannelsConfig":
+        payload = data or {}
+        return cls(
+            feishu=FeishuChannelConfig.from_mapping(payload.get("feishu")),
+            qq=QQChannelConfig.from_mapping(payload.get("qq")),
+        )
+
+
 def build_example_config() -> dict[str, Any]:
     """Return the built-in example config template."""
     return {
-        "provider": "zhipu_coding_plan",
-        "api_key": "YOUR_API_KEY",
-        "api_base": "https://open.bigmodel.cn/api/coding/paas/v4",
-        "model": "glm-4.7",
+        "default_provider": "1",
+        "providers": [
+            {
+                "id": "1",
+                "label": "Zhipu Coding Plan",
+                "preset": "zhipu_coding_plan",
+                "api_key": "YOUR_API_KEY",
+                "api_base": "https://open.bigmodel.cn/api/coding/paas/v4",
+                "model": "glm-4.7",
+            },
+            {
+                "id": "2",
+                "label": "OpenAI ChatGPT",
+                "preset": "openai_chatgpt",
+                "api_key": "YOUR_OPENAI_API_KEY",
+                "model": "gpt-4.1-mini",
+            },
+        ],
         "workspace": ".",
-        "session_file": "~/.voidbot/session.jsonl",
+        "database_path": "~/.voidbot/voidbot.db",
         "max_iterations": 8,
         "history_limit": 24,
         "system_prompt": (
@@ -121,68 +225,6 @@ def sync_default_config() -> tuple[Path, bool, list[str]]:
 
 
 @dataclass(slots=True)
-class FeishuChannelConfig:
-    """Feishu channel configuration."""
-
-    enabled: bool = False
-    app_id: str = ""
-    app_secret: str = ""
-    encrypt_key: str | None = None
-    verification_token: str | None = None
-    group_policy: str = "mention"
-
-    @classmethod
-    def from_mapping(cls, data: dict[str, Any] | None) -> "FeishuChannelConfig":
-        payload = data or {}
-        return cls(
-            enabled=bool(payload.get("enabled", False)),
-            app_id=str(payload.get("app_id") or ""),
-            app_secret=str(payload.get("app_secret") or ""),
-            encrypt_key=str(payload["encrypt_key"])
-            if payload.get("encrypt_key")
-            else None,
-            verification_token=str(payload["verification_token"])
-            if payload.get("verification_token")
-            else None,
-            group_policy=str(payload.get("group_policy") or "mention"),
-        )
-
-
-@dataclass(slots=True)
-class QQChannelConfig:
-    """QQ channel configuration."""
-
-    enabled: bool = False
-    app_id: str = ""
-    secret: str = ""
-
-    @classmethod
-    def from_mapping(cls, data: dict[str, Any] | None) -> "QQChannelConfig":
-        payload = data or {}
-        return cls(
-            enabled=bool(payload.get("enabled", False)),
-            app_id=str(payload.get("app_id") or ""),
-            secret=str(payload.get("secret") or ""),
-        )
-
-
-@dataclass(slots=True)
-class ChannelsConfig:
-    """Gateway channel settings."""
-
-    feishu: FeishuChannelConfig = field(default_factory=FeishuChannelConfig)
-    qq: QQChannelConfig = field(default_factory=QQChannelConfig)
-
-    @classmethod
-    def from_mapping(cls, data: dict[str, Any] | None) -> "ChannelsConfig":
-        payload = data or {}
-        return cls(
-            feishu=FeishuChannelConfig.from_mapping(payload.get("feishu")),
-            qq=QQChannelConfig.from_mapping(payload.get("qq")),
-        )
-
-
-@dataclass(slots=True)
 class AppConfig:
     """Runtime configuration."""
 
@@ -190,8 +232,11 @@ class AppConfig:
     api_key: str = ""
     api_base: str | None = None
     model: str | None = None
+    providers: list[ProviderConfig] = field(default_factory=list)
+    default_provider: str = "1"
     workspace: Path = Path(".")
-    session_file: Path = field(default_factory=get_default_session_path)
+    database_path: Path | None = None
+    session_file: Path | None = None
     max_iterations: int = 8
     history_limit: int = 24
     system_prompt: str | None = None
@@ -206,18 +251,40 @@ class AppConfig:
     def from_mapping(cls, data: dict[str, Any]) -> "AppConfig":
         """Build config from a user mapping."""
         workspace = Path(data.get("workspace") or ".").expanduser().resolve()
-        session_value = data.get("session_file") or str(get_default_session_path())
-        session_file = Path(session_value).expanduser()
-        if not session_file.is_absolute():
-            session_file = workspace / session_file
+        provider_list = cls._parse_provider_list(data)
+        default_provider = str(data.get("default_provider") or "1")
+        if provider_list:
+            resolved_default = cls._pick_provider(provider_list, default_provider)
+            default_provider = resolved_default.id
+            provider = resolved_default.preset
+            api_key = resolved_default.api_key
+            api_base = resolved_default.api_base
+            model = resolved_default.model
+        else:
+            provider = str(data.get("provider") or "openai_chatgpt")
+            api_key = str(data.get("api_key") or "")
+            api_base = str(data["api_base"]) if data.get("api_base") else None
+            model = str(data["model"]) if data.get("model") else None
+
+        database_value = (
+            data.get("database_path")
+            or data.get("session_file")
+            or str(get_default_database_path())
+        )
+        database_path = Path(database_value).expanduser()
+        if not database_path.is_absolute():
+            database_path = workspace / database_path
 
         return cls(
-            provider=str(data.get("provider") or "openai_chatgpt"),
-            api_key=str(data.get("api_key") or ""),
-            api_base=str(data["api_base"]) if data.get("api_base") else None,
-            model=str(data["model"]) if data.get("model") else None,
+            provider=provider,
+            api_key=api_key,
+            api_base=api_base,
+            model=model,
+            providers=provider_list,
+            default_provider=default_provider,
             workspace=workspace,
-            session_file=session_file.resolve(),
+            database_path=database_path.resolve(),
+            session_file=database_path.resolve(),
             max_iterations=int(data.get("max_iterations") or 8),
             history_limit=int(data.get("history_limit") or 24),
             system_prompt=str(data["system_prompt"])
@@ -230,6 +297,63 @@ class AppConfig:
             cli_via=str(data.get("cli_via") or "local"),
             channels=ChannelsConfig.from_mapping(data.get("channels")),
         )
+
+    @staticmethod
+    def _parse_provider_list(data: dict[str, Any]) -> list[ProviderConfig]:
+        raw_providers = data.get("providers")
+        if not isinstance(raw_providers, list):
+            return []
+        providers: list[ProviderConfig] = []
+        for index, item in enumerate(raw_providers, start=1):
+            if not isinstance(item, dict):
+                continue
+            providers.append(ProviderConfig.from_mapping(item, fallback_id=index))
+        return providers
+
+    @staticmethod
+    def _pick_provider(
+        providers: list[ProviderConfig],
+        provider_id: str | None,
+    ) -> ProviderConfig:
+        if provider_id:
+            for provider in providers:
+                if provider.id == str(provider_id):
+                    return provider
+        if not providers:
+            raise ValueError("at least one provider must be configured")
+        return providers[0]
+
+    @property
+    def storage_path(self) -> Path:
+        """Return the resolved SQLite database path."""
+        if self.database_path is not None:
+            return self.database_path
+        if self.session_file is not None:
+            return self.session_file
+        return get_default_database_path()
+
+    def list_provider_configs(self) -> list[ProviderConfig]:
+        """Return all configured providers."""
+        if self.providers:
+            return list(self.providers)
+        return [
+            ProviderConfig(
+                id="1",
+                preset=self.provider,
+                api_key=self.api_key,
+                api_base=self.api_base,
+                model=self.model,
+            )
+        ]
+
+    def get_provider_config(self, provider_id: str | None = None) -> ProviderConfig:
+        """Resolve a configured provider by id."""
+        providers = self.list_provider_configs()
+        target_id = str(provider_id or self.default_provider or "1")
+        for provider in providers:
+            if provider.id == target_id:
+                return provider
+        return providers[0]
 
 
 def load_config(
@@ -258,7 +382,9 @@ def load_config(
         "api_key": os.getenv("VOIDBOT_API_KEY"),
         "api_base": os.getenv("VOIDBOT_API_BASE"),
         "model": os.getenv("VOIDBOT_MODEL"),
+        "default_provider": os.getenv("VOIDBOT_DEFAULT_PROVIDER"),
         "workspace": os.getenv("VOIDBOT_WORKSPACE"),
+        "database_path": os.getenv("VOIDBOT_DATABASE_PATH"),
         "session_file": os.getenv("VOIDBOT_SESSION_FILE"),
         "max_iterations": os.getenv("VOIDBOT_MAX_ITERATIONS"),
         "history_limit": os.getenv("VOIDBOT_HISTORY_LIMIT"),
@@ -274,8 +400,11 @@ def load_config(
             payload[key] = value
 
     config = AppConfig.from_mapping(payload)
-    if require_api_key and not config.api_key:
-        raise ValueError(
-            "api_key is required. Set it in config JSON or VOIDBOT_API_KEY."
-        )
+    if require_api_key:
+        default_provider = config.get_provider_config()
+        if not default_provider.api_key:
+            raise ValueError(
+                "a default provider api_key is required. "
+                "Set it in config JSON or VOIDBOT_API_KEY."
+            )
     return config

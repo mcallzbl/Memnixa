@@ -30,7 +30,7 @@ Responsibilities:
 - Accept HTTP requests and forward them to the same runtime implementation
 - Accept Feishu and QQ messages and route them through the same runtime
 - Send the final agent reply back to the originating channel
-- Manage the user-level `~/.voidbot` home, including config sync and CLI history
+- Manage the user-level `~/.voidbot` home, including config sync, config open/path helpers, data dump, and CLI history
 
 ### 2. Runtime
 
@@ -42,8 +42,9 @@ Files:
 
 Responsibilities:
 
-- Load aligned history from JSONL
-- Keep a separate transcript file per `session_id`
+- Load aligned history from SQLite
+- Keep a separate logical session per `session_id`
+- Store per-session metadata such as the selected provider id
 - Build a stable system prompt and a volatile runtime block
 - Execute the loop:
   - call model
@@ -51,12 +52,14 @@ Responsibilities:
   - execute tools
   - inject tool results
   - continue until final answer or iteration limit
+- Intercept built-in commands like `/models` and `/use <id>`
 
 ### 3. Model Compatibility Layer
 
 Files:
 
 - `src/voidbot/providers/base.py`
+- `src/voidbot/providers/manager.py`
 - `src/voidbot/providers/registry.py`
 - `src/voidbot/providers/compat.py`
 - `src/voidbot/providers/openai_compatible.py`
@@ -64,6 +67,7 @@ Files:
 Responsibilities:
 
 - Resolve provider presets
+- Resolve configured provider ids from the user config
 - Normalize request payload shape
 - Hide provider-specific API details behind one `chat()` method
 - Keep compatibility rules out of the runtime loop
@@ -87,15 +91,17 @@ Responsibilities:
 ```text
 CLI input
   -> InboundMessageContext
+  -> SessionStore(session metadata lookup)
   -> local AgentRuntime.run_turn()
   -> ContextBuilder.build_messages()
+  -> ProviderManager.resolve(session provider)
   -> Provider.chat()
   -> LLMResponse
   -> ToolRegistry.execute() if tool calls exist
   -> tool result messages appended
   -> Provider.chat() again
   -> final assistant reply
-  -> JSONL session persistence
+  -> SQLite session persistence
 ```
 
 ```text
@@ -122,11 +128,20 @@ voidbot config sync
   -> preserve unknown/custom user fields
 ```
 
+```text
+voidbot data dump
+  -> load configured SQLite database path
+  -> read sessions table
+  -> read messages table
+  -> print JSON
+```
+
 ## Why This Matches openclaw + nanobot
 
 - From `nanobot`: the loop is kept simple and centered on normalized `LLMResponse`, tool schemas, and append-only history.
 - From `openclaw`: gateway context is explicit, direct and gateway modes coexist, provider presets are registry-driven, and compatibility logic is separated from the loop.
 - From both: channel ingress is outside the core runtime, so CLI, HTTP, Feishu, and QQ all converge on one `AgentRuntime`.
+- The added provider catalog and SQLite session metadata keep model selection stable across turns and channels.
 
 ## Planned Next Extensions
 

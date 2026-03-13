@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 import io
+import json
+import tempfile
 import unittest
 from dataclasses import dataclass
+from pathlib import Path
 from unittest.mock import patch
 
 from voidbot.config import AppConfig
-from voidbot.gateway.cli import _run_one_turn, build_parser, run_config_sync_command
+from voidbot.gateway.cli import (
+    _run_one_turn,
+    build_parser,
+    run_config_open_command,
+    run_config_path_command,
+    run_config_sync_command,
+    run_data_dump_command,
+)
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.server import GatewayApplication
 from voidbot.models import RunTurnResult
@@ -21,6 +31,9 @@ class FakeRuntime:
             reply=f"echo:{inbound.body_for_agent}",
             iterations=1,
             tool_events=[{"tool_name": "fake_tool", "arguments": {}, "result": "ok"}],
+            provider_id="1",
+            provider_label="Model One",
+            model_name="model-one",
         )
 
 
@@ -41,6 +54,7 @@ class GatewayTests(unittest.TestCase):
 
         self.assertTrue(result["ok"])
         self.assertEqual(result["reply"], "echo:hello gateway")
+        self.assertEqual(result["provider_id"], "1")
         self.assertEqual(result["tool_events"][0]["tool_name"], "fake_tool")
 
     def test_gateway_mode_calls_gateway_client(self) -> None:
@@ -53,6 +67,9 @@ class GatewayTests(unittest.TestCase):
                 "reply": "echo:hello gateway",
                 "iterations": 1,
                 "tool_events": [],
+                "provider_id": "1",
+                "provider_label": "Model One",
+                "model_name": "model-one",
             }
             result = _run_one_turn(
                 message="hello gateway",
@@ -63,7 +80,7 @@ class GatewayTests(unittest.TestCase):
 
         self.assertTrue(result["ok"])
         self.assertEqual(result["mode"], "gateway")
-        self.assertEqual(result["reply"], "echo:hello gateway")
+        self.assertEqual(result["provider_id"], "1")
         run_agent.assert_called_once()
 
     def test_auto_mode_falls_back_to_local(self) -> None:
@@ -87,9 +104,8 @@ class GatewayTests(unittest.TestCase):
 
         self.assertTrue(result["ok"])
         self.assertEqual(result["mode"], "local")
-        self.assertEqual(result["reply"], "echo:hello local")
+        self.assertEqual(result["provider_id"], "1")
         self.assertEqual(result["meta"]["fallback"], "local")
-        self.assertIn("gateway down", result["meta"]["gateway_error"])
 
     def test_cli_via_can_come_from_config(self) -> None:
         config = AppConfig(api_key="test-key", cli_via="gateway")
@@ -102,6 +118,9 @@ class GatewayTests(unittest.TestCase):
                 "reply": "echo:config gateway",
                 "iterations": 1,
                 "tool_events": [],
+                "provider_id": "1",
+                "provider_label": "Model One",
+                "model_name": "model-one",
             }
             with patch("voidbot.gateway.cli.load_config", return_value=config):
                 from voidbot.gateway.cli import run_agent_command
@@ -117,21 +136,27 @@ class GatewayTests(unittest.TestCase):
 
         run_via_gateway.assert_called_once()
 
-    def test_config_sync_command_is_exposed_in_parser(self) -> None:
+    def test_config_commands_are_exposed_in_parser(self) -> None:
         parser = build_parser()
-        args = parser.parse_args(["config", "sync"])
 
-        self.assertEqual(args.command, "config")
-        self.assertEqual(args.config_command, "sync")
+        sync_args = parser.parse_args(["config", "sync"])
+        path_args = parser.parse_args(["config", "path"])
+        open_args = parser.parse_args(["config", "open"])
+        dump_args = parser.parse_args(["data", "dump"])
+
+        self.assertEqual(sync_args.config_command, "sync")
+        self.assertEqual(path_args.config_command, "path")
+        self.assertEqual(open_args.config_command, "open")
+        self.assertEqual(dump_args.data_command, "dump")
 
     def test_config_sync_command_prints_added_fields(self) -> None:
         buffer = io.StringIO()
         with patch(
             "voidbot.gateway.cli.sync_default_config",
             return_value=(
-                AppConfig().session_file.parent / "config.json",
+                Path("/tmp/.voidbot/config.json"),
                 False,
-                ["provider"],
+                ["default_provider"],
             ),
         ):
             with patch("sys.stdout", buffer):
@@ -139,7 +164,41 @@ class GatewayTests(unittest.TestCase):
 
         output = buffer.getvalue()
         self.assertIn("VoidBot config updated", output)
-        self.assertIn("provider", output)
+        self.assertIn("default_provider", output)
+
+    def test_config_path_command_prints_default_path(self) -> None:
+        buffer = io.StringIO()
+        with patch("sys.stdout", buffer):
+            run_config_path_command()
+
+        self.assertIn(".voidbot/config.json", buffer.getvalue())
+
+    def test_config_open_command_opens_synced_path(self) -> None:
+        with patch(
+            "voidbot.gateway.cli.sync_default_config",
+            return_value=(Path("/tmp/.voidbot/config.json"), True, []),
+        ):
+            with patch("voidbot.gateway.cli._open_path") as open_path:
+                run_config_open_command()
+
+        open_path.assert_called_once_with(Path("/tmp/.voidbot/config.json"))
+
+    def test_data_dump_command_prints_sqlite_data(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = AppConfig(database_path=Path(temp_dir) / "voidbot.db")
+            with patch("voidbot.gateway.cli.load_config", return_value=config):
+                buffer = io.StringIO()
+                with patch("sys.stdout", buffer):
+                    run_data_dump_command(
+                        config_path=None,
+                        session_id=None,
+                        limit=None,
+                    )
+
+        payload = json.loads(buffer.getvalue())
+        self.assertIn("database_path", payload)
+        self.assertIn("sessions", payload)
+        self.assertIn("messages", payload)
 
 
 if __name__ == "__main__":

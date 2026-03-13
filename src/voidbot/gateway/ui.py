@@ -41,6 +41,9 @@ class TerminalUI:
     gateway_url: str | None
     console: Console
     session: PromptSession
+    active_provider_id: str
+    active_provider_label: str
+    active_model_name: str
 
     @classmethod
     def create(
@@ -60,12 +63,24 @@ class TerminalUI:
             style=PROMPT_STYLE,
             reserve_space_for_menu=0,
         )
+        if config is not None:
+            default_provider = config.get_provider_config()
+            provider_id = default_provider.id
+            provider_label = default_provider.label or default_provider.preset
+            model_name = default_provider.model or "(default)"
+        else:
+            provider_id = "?"
+            provider_label = "gateway"
+            model_name = "(remote)"
         return cls(
             via=via,
             config=config,
             gateway_url=gateway_url,
             console=Console(),
             session=session,
+            active_provider_id=provider_id,
+            active_provider_label=provider_label,
+            active_model_name=model_name,
         )
 
     def print_welcome(self) -> None:
@@ -81,16 +96,18 @@ class TerminalUI:
         )
         details = [
             f"mode={self.via}",
-            f"provider={self.config.provider}"
+            f"provider={self.active_provider_id} {self.active_provider_label}"
             if self.config
             else "provider=(gateway-only)",
+            f"model={self.active_model_name}",
         ]
         if self.gateway_url:
             details.append(f"gateway={self.gateway_url}")
         self.console.print(
             Panel.fit(
                 "\n".join(details)
-                + "\nEnter submit, Esc+Enter newline, Ctrl+L clear screen",
+                + "\nEnter submit, Esc+Enter newline, Ctrl+L clear screen"
+                + "\n/use <id> 切换模型, /models 查看可用模型",
                 title="[bold #c0caf5]Session[/bold #c0caf5]",
                 border_style="#7aa2f7",
                 padding=(0, 1),
@@ -124,6 +141,7 @@ class TerminalUI:
 
     def render_turn(self, user_message: str, result: dict) -> None:
         """Render one full turn."""
+        self._apply_result_state(result)
         self.console.print()
         self.console.print(
             Panel(
@@ -159,18 +177,27 @@ class TerminalUI:
             )
 
     def _bottom_toolbar(self) -> HTML:
-        provider = self.config.provider if self.config else "gateway"
-        model = self.config.model or "(default)" if self.config else "(remote)"
         gateway = self.gateway_url or "-"
         return HTML(
             "<bottom>"
             f" via {self.via} "
-            f"• provider {provider} "
-            f"• model {model} "
+            f"• provider {self.active_provider_id}:{self.active_provider_label} "
+            f"• model {self.active_model_name} "
             f"• gateway {gateway} "
             "• exit quit/exit "
             "</bottom>"
         )
+
+    def _apply_result_state(self, result: dict) -> None:
+        provider_id = result.get("provider_id")
+        provider_label = result.get("provider_label")
+        model_name = result.get("model_name")
+        if provider_id:
+            self.active_provider_id = str(provider_id)
+        if provider_label:
+            self.active_provider_label = str(provider_label)
+        if model_name:
+            self.active_model_name = str(model_name)
 
 
 def run_terminal_loop(
@@ -251,7 +278,10 @@ def _render_tool_event(event: dict, index: int) -> Panel:
 
 def _build_reply_subtitle(result: dict) -> str:
     tool_count = len(result.get("tool_events") or [])
+    provider = result.get("provider_id") or "?"
+    model = result.get("model_name") or "(unknown)"
     return (
         f"mode={result.get('mode')} · iter={result.get('iterations')} · "
-        f"tools={tool_count} · run={result.get('run_id')}"
+        f"tools={tool_count} · provider={provider} · model={model} · "
+        f"run={result.get('run_id')}"
     )

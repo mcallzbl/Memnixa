@@ -21,9 +21,12 @@ class GatewayApplication:
 
     def health(self) -> dict[str, Any]:
         """Return gateway health."""
+        default_provider = self.runtime.config.get_provider_config()
         return {
             "ok": True,
-            "provider": self.runtime.config.provider,
+            "provider": default_provider.preset,
+            "default_provider": default_provider.id,
+            "model": default_provider.model,
             "workspace": str(self.runtime.config.workspace),
             "channels": self.channel_manager.get_status()
             if self.channel_manager
@@ -58,6 +61,9 @@ class GatewayApplication:
             "reply": result.reply,
             "iterations": result.iterations,
             "tool_events": result.tool_events,
+            "provider_id": result.provider_id,
+            "provider_label": result.provider_label,
+            "model_name": result.model_name,
         }
 
 

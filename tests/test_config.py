@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from voidbot.config import (
     get_default_config_path,
-    get_default_session_path,
+    get_default_database_path,
     load_config,
     sync_default_config,
 )
@@ -23,9 +23,21 @@ class ConfigLoadingTests(unittest.TestCase):
             config_path.write_text(
                 json.dumps(
                     {
-                        "provider": "zhipu_coding_plan",
-                        "api_key": "test-key",
-                        "model": "glm-4.7",
+                        "default_provider": "2",
+                        "providers": [
+                            {
+                                "id": "1",
+                                "preset": "zhipu_coding_plan",
+                                "api_key": "z-key",
+                                "model": "glm-4.7",
+                            },
+                            {
+                                "id": "2",
+                                "preset": "openai_chatgpt",
+                                "api_key": "o-key",
+                                "model": "gpt-4.1",
+                            },
+                        ],
                     }
                 ),
                 encoding="utf-8",
@@ -38,28 +50,35 @@ class ConfigLoadingTests(unittest.TestCase):
                 finally:
                     os.chdir(current)
 
-        self.assertEqual(config.provider, "zhipu_coding_plan")
-        self.assertEqual(config.api_key, "test-key")
-        self.assertEqual(config.model, "glm-4.7")
+        self.assertEqual(config.default_provider, "2")
+        self.assertEqual(config.get_provider_config().api_key, "o-key")
+        self.assertEqual(config.get_provider_config().model, "gpt-4.1")
 
     def test_loads_user_home_config_when_current_directory_has_no_config(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
-            home_path = Path(temp_dir)
-            voidbot_home = home_path / ".voidbot"
+            voidbot_home = Path(temp_dir) / ".voidbot"
             voidbot_home.mkdir(parents=True, exist_ok=True)
             user_config_path = voidbot_home / "config.json"
             user_config_path.write_text(
                 json.dumps(
                     {
-                        "provider": "openai_chatgpt",
-                        "api_key": "home-key",
-                        "model": "gpt-4.1",
+                        "default_provider": "1",
+                        "providers": [
+                            {
+                                "id": "1",
+                                "preset": "openai_chatgpt",
+                                "api_key": "home-key",
+                                "model": "gpt-4.1",
+                            }
+                        ],
                     }
                 ),
                 encoding="utf-8",
             )
             with patch.dict(
-                os.environ, {"VOIDBOT_HOME": str(voidbot_home)}, clear=False
+                os.environ,
+                {"VOIDBOT_HOME": str(voidbot_home)},
+                clear=False,
             ):
                 with tempfile.TemporaryDirectory() as cwd_dir:
                     current = os.getcwd()
@@ -69,8 +88,8 @@ class ConfigLoadingTests(unittest.TestCase):
                     finally:
                         os.chdir(current)
 
-        self.assertEqual(config.api_key, "home-key")
-        self.assertEqual(config.model, "gpt-4.1")
+        self.assertEqual(config.get_provider_config().api_key, "home-key")
+        self.assertEqual(config.get_provider_config().model, "gpt-4.1")
 
     def test_loads_nested_channel_settings(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -78,7 +97,14 @@ class ConfigLoadingTests(unittest.TestCase):
             config_path.write_text(
                 json.dumps(
                     {
-                        "api_key": "test-key",
+                        "default_provider": "1",
+                        "providers": [
+                            {
+                                "id": "1",
+                                "preset": "openai_chatgpt",
+                                "api_key": "test-key",
+                            }
+                        ],
                         "channels": {
                             "feishu": {
                                 "enabled": True,
@@ -104,16 +130,18 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertTrue(config.channels.qq.enabled)
         self.assertEqual(config.channels.qq.secret, "qq_s")
 
-    def test_default_session_path_comes_from_user_voidbot_home(self) -> None:
+    def test_default_database_path_comes_from_user_voidbot_home(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             voidbot_home = Path(temp_dir) / ".voidbot"
             with patch.dict(
-                os.environ, {"VOIDBOT_HOME": str(voidbot_home)}, clear=False
+                os.environ,
+                {"VOIDBOT_HOME": str(voidbot_home)},
+                clear=False,
             ):
-                session_path = get_default_session_path()
+                database_path = get_default_database_path()
                 config_path = get_default_config_path()
 
-        self.assertEqual(session_path, voidbot_home / "session.jsonl")
+        self.assertEqual(database_path, voidbot_home / "voidbot.db")
         self.assertEqual(config_path, voidbot_home / "config.json")
 
     def test_sync_default_config_adds_missing_fields_without_overwriting_existing_ones(
@@ -126,7 +154,13 @@ class ConfigLoadingTests(unittest.TestCase):
             config_path.write_text(
                 json.dumps(
                     {
-                        "api_key": "custom-key",
+                        "providers": [
+                            {
+                                "id": "9",
+                                "preset": "custom_openai_compatible",
+                                "api_key": "custom-key",
+                            }
+                        ],
                         "channels": {
                             "feishu": {
                                 "enabled": True,
@@ -140,7 +174,9 @@ class ConfigLoadingTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with patch.dict(
-                os.environ, {"VOIDBOT_HOME": str(voidbot_home)}, clear=False
+                os.environ,
+                {"VOIDBOT_HOME": str(voidbot_home)},
+                clear=False,
             ):
                 synced_path, created, added_paths = sync_default_config()
 
@@ -148,9 +184,9 @@ class ConfigLoadingTests(unittest.TestCase):
 
         self.assertEqual(synced_path, config_path)
         self.assertFalse(created)
-        self.assertIn("provider", added_paths)
-        self.assertIn("channels.qq", added_paths)
-        self.assertEqual(merged["api_key"], "custom-key")
+        self.assertIn("default_provider", added_paths)
+        self.assertIn("database_path", added_paths)
+        self.assertEqual(merged["providers"][0]["id"], "9")
         self.assertTrue(merged["channels"]["feishu"]["enabled"])
         self.assertTrue(merged["custom_field"]["keep_me"])
 
