@@ -56,27 +56,70 @@ voidbot config path
 voidbot config open
 ```
 
-3. Fill in your real API keys and provider settings
+3. Add a model after installation
 
-4. Start the CLI
+The easiest path is to append one provider profile with the built-in command instead of editing JSON by hand.
+
+For OpenAI:
+
+```bash
+voidbot config add-model \
+  --provider openai_chatgpt \
+  --api-key YOUR_OPENAI_API_KEY \
+  --model gpt-4.1-mini \
+  --id openai \
+  --label "OpenAI GPT-4.1 Mini" \
+  --set-default
+```
+
+For Zhipu Coding Plan:
+
+```bash
+voidbot config add-model \
+  --provider zhipu_coding_plan \
+  --api-key YOUR_ZHIPU_API_KEY \
+  --model glm-4.7 \
+  --id zhipu \
+  --label "Zhipu GLM-4.7" \
+  --set-default
+```
+
+For a custom OpenAI-compatible endpoint:
+
+```bash
+voidbot config add-model \
+  --provider custom_openai_compatible \
+  --api-key YOUR_API_KEY \
+  --api-base http://localhost:8000/v1 \
+  --model your-model-name \
+  --id local-model \
+  --label "Local Compatible Model" \
+  --set-default
+```
+
+After this, the config is written into `~/.voidbot/config.json` or the current project's `config.json`, and VoidBot can connect to that model directly.
+
+4. Optionally adjust the config manually for advanced fields
+
+5. Start the CLI
 
 ```bash
 voidbot
 ```
 
-5. Run one message
+6. Run one message
 
 ```bash
 voidbot --message "Summarize this repository"
 ```
 
-6. Start the gateway
+7. Start the gateway
 
 ```bash
 voidbot gateway
 ```
 
-7. Inspect SQLite data
+8. Inspect SQLite data
 
 ```bash
 voidbot data dump
@@ -109,9 +152,17 @@ Key fields:
 - `providers[].api_base`: optional compatible base URL
 - `providers[].model`: model name
 - `providers[].label`: display label
+- `providers[].context_window_tokens`: optional per-model context window limit
+- `providers[].max_output_tokens`: optional per-model output reserve
 - `workspace`: workspace used by tools and context
 - `database_path`: SQLite database path
 - `cli_via`: `local` / `gateway` / `auto`
+- `context_window_tokens`: global default context window
+- `max_output_tokens`: global default output reserve
+- `context_warn_threshold_ratio`: warning threshold when nearing the window
+- `context_compact_threshold_ratio`: threshold that triggers compaction
+- `context_safety_margin_tokens`: conservative input headroom
+- `context_compaction_max_rounds`: maximum preflight compaction rounds
 
 Channel fields:
 
@@ -166,5 +217,7 @@ Without `--config`, config lookup order is:
 
 - The model layer currently focuses on OpenAI-compatible APIs first
 - Built-in tools are `list_dir`, `read_file`, `write_file`, and `run_command`
+- When session history approaches the context budget, VoidBot compacts older turns into a summary and keeps the recent active tail
+- If the provider returns a direct context overflow error, VoidBot tries to compact and retry automatically
 - `voidbot` starts the interactive CLI by default
 - `voidbot gateway` starts HTTP and any enabled channel listeners
