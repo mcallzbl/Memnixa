@@ -30,6 +30,11 @@ class AgentRuntime:
             inbound.session_id,
             provider_id=self.config.default_provider,
         )
+        session_state = self.session.update_session_state(
+            inbound.session_id,
+            provider_id=session_state.provider_id,
+            metadata=self._build_session_metadata(inbound),
+        )
         command_result = self._handle_control_command(inbound, session_state)
         if command_result is not None:
             return command_result
@@ -128,6 +133,20 @@ class AgentRuntime:
             provider_label=provider_description["label"],
             model_name=provider.model_name,
         )
+
+    @staticmethod
+    def _build_session_metadata(inbound: InboundMessageContext) -> dict[str, str]:
+        metadata: dict[str, str] = {}
+        for key, value in {
+            "source_mode": inbound.source_mode,
+            "channel": inbound.channel,
+            "launch_cwd": inbound.launch_cwd,
+            "entrypoint_path": inbound.entrypoint_path,
+            "python_executable": inbound.python_executable,
+        }.items():
+            if value:
+                metadata[key] = value
+        return metadata
 
     def _handle_control_command(
         self,

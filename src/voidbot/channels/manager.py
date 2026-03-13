@@ -72,6 +72,8 @@ class ChannelManager:
             run_id=message.run_id,
             message_id=message.message_id,
             received_at=message.received_at,
+            source_mode="channel",
+            channel=message.channel,
         )
         result = await asyncio.to_thread(self.runtime.run_turn, inbound)
         reply = result.reply.strip()

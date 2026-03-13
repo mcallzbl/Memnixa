@@ -52,6 +52,17 @@ class GatewayApplication:
             else None,
             raw_body=raw_body,
             body_for_agent=body_for_agent,
+            source_mode=str(payload.get("source_mode") or "gateway_http"),
+            channel=str(payload["channel"]) if payload.get("channel") else "http",
+            launch_cwd=str(payload["launch_cwd"])
+            if payload.get("launch_cwd")
+            else None,
+            entrypoint_path=str(payload["entrypoint_path"])
+            if payload.get("entrypoint_path")
+            else None,
+            python_executable=str(payload["python_executable"])
+            if payload.get("python_executable")
+            else None,
         )
         result = self.runtime.run_turn(inbound)
         return {

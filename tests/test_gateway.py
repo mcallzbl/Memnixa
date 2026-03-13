@@ -25,8 +25,10 @@ from voidbot.models import RunTurnResult
 @dataclass
 class FakeRuntime:
     config: AppConfig
+    last_inbound: InboundMessageContext | None = None
 
     def run_turn(self, inbound: InboundMessageContext) -> RunTurnResult:
+        self.last_inbound = inbound
         return RunTurnResult(
             reply=f"echo:{inbound.body_for_agent}",
             iterations=1,
@@ -40,7 +42,8 @@ class FakeRuntime:
 class GatewayTests(unittest.TestCase):
     def test_gateway_application_executes_runtime(self) -> None:
         config = AppConfig(api_key="test-key")
-        application = GatewayApplication(runtime=FakeRuntime(config=config))
+        runtime = FakeRuntime(config=config)
+        application = GatewayApplication(runtime=runtime)
         result = application.run_agent(
             {
                 "session_id": "main",
@@ -49,6 +52,11 @@ class GatewayTests(unittest.TestCase):
                 "raw_body": "hello gateway",
                 "body_for_agent": "hello gateway",
                 "received_at": "2026-03-13T00:00:00+00:00",
+                "source_mode": "cli_gateway",
+                "channel": "cli",
+                "launch_cwd": "/tmp/demo-launch",
+                "entrypoint_path": "/usr/local/bin/voidbot",
+                "python_executable": "/usr/bin/python3.12",
             }
         )
 
@@ -56,6 +64,12 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(result["reply"], "echo:hello gateway")
         self.assertEqual(result["provider_id"], "1")
         self.assertEqual(result["tool_events"][0]["tool_name"], "fake_tool")
+        self.assertIsNotNone(runtime.last_inbound)
+        self.assertEqual(runtime.last_inbound.source_mode, "cli_gateway")
+        self.assertEqual(runtime.last_inbound.channel, "cli")
+        self.assertEqual(runtime.last_inbound.launch_cwd, "/tmp/demo-launch")
+        self.assertEqual(runtime.last_inbound.entrypoint_path, "/usr/local/bin/voidbot")
+        self.assertEqual(runtime.last_inbound.python_executable, "/usr/bin/python3.12")
 
     def test_gateway_mode_calls_gateway_client(self) -> None:
         with patch("voidbot.gateway.cli.GatewayClient.run_agent") as run_agent:
@@ -82,6 +96,12 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(result["mode"], "gateway")
         self.assertEqual(result["provider_id"], "1")
         run_agent.assert_called_once()
+        inbound = run_agent.call_args.args[0]
+        self.assertEqual(inbound.channel, "cli")
+        self.assertEqual(inbound.source_mode, "cli_gateway")
+        self.assertIsNotNone(inbound.launch_cwd)
+        self.assertIsNotNone(inbound.entrypoint_path)
+        self.assertIsNotNone(inbound.python_executable)
 
     def test_auto_mode_falls_back_to_local(self) -> None:
         config = AppConfig(api_key="test-key")

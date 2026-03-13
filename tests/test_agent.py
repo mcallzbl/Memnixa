@@ -15,14 +15,16 @@ from voidbot.tools import build_default_tool_registry
 
 
 class FakeProvider:
-    def __init__(self, model_name: str) -> None:
+    def __init__(self, model_name: str, manager: "FakeProviderManager") -> None:
         self.calls = 0
         self.model_name = model_name
+        self.manager = manager
 
     def chat(
         self, messages: list[dict], tools: list[dict] | None = None
     ) -> LLMResponse:
         self.calls += 1
+        self.manager.last_messages = messages
         if self.calls == 1:
             return LLMResponse(
                 content="I should inspect the workspace first.",
@@ -51,6 +53,7 @@ class FakeProviderManager:
                 label="Model Two",
             ),
         }
+        self.last_messages: list[dict] = []
 
     def list_profiles(self) -> list[ProviderConfig]:
         return [self.profiles["1"], self.profiles["2"]]
@@ -72,7 +75,7 @@ class FakeProviderManager:
 
     def build(self, provider_id: str | None = None) -> FakeProvider:
         profile = self.get_profile(provider_id)
-        return FakeProvider(profile.model or "(default)")
+        return FakeProvider(profile.model or "(default)", self)
 
 
 class AgentRuntimeTests(unittest.TestCase):
@@ -113,6 +116,63 @@ class AgentRuntimeTests(unittest.TestCase):
             history = runtime.session.load_history(limit=10, session_id="main")
             self.assertEqual(history[0]["role"], "user")
             self.assertEqual(history[-1]["role"], "assistant")
+
+    def test_system_prompt_includes_runtime_environment_details(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime = self._make_runtime(workspace)
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="Inspect runtime context",
+                body_for_agent="Inspect runtime context",
+                source_mode="cli_local",
+                channel="cli",
+                launch_cwd="/tmp/launch-here",
+                entrypoint_path="/usr/local/bin/voidbot",
+                python_executable="/usr/bin/python3.12",
+            )
+
+            runtime.run_turn(inbound)
+
+        system_prompt = runtime.providers.last_messages[0]["content"]
+        self.assertIn("## Runtime Environment", system_prompt)
+        self.assertIn("Host:", system_prompt)
+        self.assertIn("Python:", system_prompt)
+        self.assertIn("Python Executable: /usr/bin/python3.12", system_prompt)
+        self.assertIn("Entrypoint: /usr/local/bin/voidbot", system_prompt)
+        self.assertIn("Launch CWD: /tmp/launch-here", system_prompt)
+        self.assertIn("Channel: cli", system_prompt)
+        self.assertIn("Source Mode: cli_local", system_prompt)
+        self.assertIn("## Available Tools", system_prompt)
+        self.assertEqual(
+            runtime.providers.last_messages[1]["content"],
+            "Inspect runtime context",
+        )
+
+    def test_session_metadata_tracks_runtime_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime = self._make_runtime(workspace)
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="hello",
+                body_for_agent="hello",
+                source_mode="channel",
+                channel="feishu",
+                launch_cwd="/tmp/from-cli",
+                entrypoint_path="/usr/bin/voidbot",
+                python_executable="/usr/bin/python3",
+            )
+
+            runtime.run_turn(inbound)
+            state = runtime.session.get_session_state("main")
+
+        self.assertIsNotNone(state)
+        self.assertEqual(state.metadata["source_mode"], "channel")
+        self.assertEqual(state.metadata["channel"], "feishu")
+        self.assertEqual(state.metadata["launch_cwd"], "/tmp/from-cli")
+        self.assertEqual(state.metadata["entrypoint_path"], "/usr/bin/voidbot")
+        self.assertEqual(state.metadata["python_executable"], "/usr/bin/python3")
 
     def test_session_history_is_isolated_by_session_id(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

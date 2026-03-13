@@ -31,6 +31,11 @@ class GatewayClient:
             "raw_body": inbound.raw_body,
             "body_for_agent": inbound.body_for_agent,
             "received_at": inbound.received_at,
+            "source_mode": inbound.source_mode,
+            "channel": inbound.channel,
+            "launch_cwd": inbound.launch_cwd,
+            "entrypoint_path": inbound.entrypoint_path,
+            "python_executable": inbound.python_executable,
         }
         return self._request("POST", "/v1/agent/run", payload)
 

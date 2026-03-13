@@ -23,6 +23,11 @@ from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.server import GatewayApplication, run_gateway_server
 from voidbot.gateway.ui import render_single_turn, run_terminal_loop
 from voidbot.i18n import t
+from voidbot.runtime_env import (
+    resolve_entrypoint_path,
+    resolve_launch_cwd,
+    resolve_python_executable,
+)
 from voidbot.session import SessionStore
 
 
@@ -306,6 +311,11 @@ def _run_one_turn(
         session_id="main",
         raw_body=message,
         body_for_agent=message.strip(),
+        source_mode=f"cli_{via}",
+        channel="cli",
+        launch_cwd=resolve_launch_cwd(),
+        entrypoint_path=resolve_entrypoint_path(),
+        python_executable=resolve_python_executable(),
     )
     if via == "local":
         return _run_local(inbound, config)

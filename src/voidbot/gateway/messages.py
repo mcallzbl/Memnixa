@@ -25,6 +25,11 @@ class InboundMessageContext:
     run_id: str | None = field(default_factory=_new_id)
     message_id: str | None = field(default_factory=_new_id)
     received_at: str | None = field(default_factory=_now_utc)
+    source_mode: str = "unknown"
+    channel: str | None = None
+    launch_cwd: str | None = None
+    entrypoint_path: str | None = None
+    python_executable: str | None = None
 
     def __post_init__(self) -> None:
         if not self.run_id:

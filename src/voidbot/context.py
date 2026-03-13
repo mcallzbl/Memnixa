@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import platform
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from dataclasses import dataclass
 
 from voidbot.config import AppConfig
 from voidbot.gateway.messages import InboundMessageContext
+from voidbot.runtime_env import (
+    detect_host_name,
+    detect_shell_name,
+    resolve_entrypoint_path,
+    resolve_python_executable,
+)
 
 
 @dataclass(slots=True)
@@ -25,30 +31,39 @@ class ContextBuilder:
         provider_summary: str,
     ) -> list[dict]:
         """Build a chat completion message array."""
-        runtime_block = self._build_runtime_block(
-            inbound,
-            tool_summaries,
-            provider_summary,
-        )
         return [
-            {"role": "system", "content": self._build_system_prompt()},
-            *history,
             {
-                "role": "user",
-                "content": f"{runtime_block}\n\nUser Request:\n{inbound.body_for_agent}",
+                "role": "system",
+                "content": self._build_system_prompt(
+                    inbound=inbound,
+                    tool_summaries=tool_summaries,
+                    provider_summary=provider_summary,
+                ),
             },
+            *history,
+            {"role": "user", "content": inbound.body_for_agent},
         ]
 
-    def _build_system_prompt(self) -> str:
-        if self.config.system_prompt:
-            return self.config.system_prompt
-        return (
+    def _build_system_prompt(
+        self,
+        *,
+        inbound: InboundMessageContext,
+        tool_summaries: list[str],
+        provider_summary: str,
+    ) -> str:
+        base_prompt = self.config.system_prompt or (
             "You are VoidBot, a practical coding agent.\n"
             "Use tools when needed.\n"
             "When a tool result is useful, reflect it in the final answer plainly.\n"
             "Do not invent tool results.\n"
             "Finish as soon as the task is completed."
         )
+        runtime_block = self._build_runtime_block(
+            inbound=inbound,
+            tool_summaries=tool_summaries,
+            provider_summary=provider_summary,
+        )
+        return f"{base_prompt}\n\n{runtime_block}"
 
     def _build_runtime_block(
         self,
@@ -61,19 +76,37 @@ class ContextBuilder:
             "\n".join(f"- {item}" for item in tool_summaries) or "- no tools registered"
         )
         instructions = self._load_workspace_instructions(self.config.workspace)
+        host_name = detect_host_name()
+        shell_name = detect_shell_name() or "(unknown)"
+        python_executable = inbound.python_executable or resolve_python_executable()
+        entrypoint_path = (
+            inbound.entrypoint_path or resolve_entrypoint_path() or "(unknown)"
+        )
+        launch_cwd = inbound.launch_cwd or str(Path.cwd().resolve())
+        channel = inbound.channel or "unknown"
+        source_mode = inbound.source_mode or "unknown"
         return (
-            "[Runtime Context]\n"
+            "## Runtime Environment\n"
             f"Time: {now}\n"
+            f"Host: {host_name}\n"
+            f"OS: {platform.system()} {platform.release()} ({platform.machine()})\n"
+            f"Shell: {shell_name}\n"
+            f"Python: {platform.python_implementation()} {platform.python_version()}\n"
+            f"Python Executable: {python_executable}\n"
+            f"Entrypoint: {entrypoint_path}\n"
+            f"Launch CWD: {launch_cwd}\n"
             f"Workspace: {self.config.workspace}\n"
-            f"Platform: {platform.system()} {platform.machine()}\n"
+            f"Channel: {channel}\n"
+            f"Source Mode: {source_mode}\n"
             f"Session ID: {inbound.session_id}\n"
             f"Run ID: {inbound.run_id}\n"
             f"Message ID: {inbound.message_id}\n"
             f"Received At: {inbound.received_at}\n"
             f"Provider: {provider_summary}\n"
-            "Available Tools:\n"
+            "\n"
+            "## Available Tools\n"
             f"{tool_text}\n\n"
-            "Workspace Instructions:\n"
+            "## Workspace Instructions\n"
             f"{instructions}"
         )
 
