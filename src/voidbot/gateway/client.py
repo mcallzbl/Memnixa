@@ -1,0 +1,61 @@
+"""Gateway HTTP client."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any
+
+from voidbot.gateway.messages import InboundMessageContext
+
+
+@dataclass(slots=True)
+class GatewayClient:
+    """Minimal HTTP client for the VoidBot gateway."""
+
+    base_url: str
+    timeout: int = 120
+
+    def health(self) -> dict[str, Any]:
+        """Check gateway health."""
+        return self._request("GET", "/health")
+
+    def run_agent(self, inbound: InboundMessageContext) -> dict[str, Any]:
+        """Send one agent request through the gateway."""
+        payload = {
+            "session_id": inbound.session_id,
+            "run_id": inbound.run_id,
+            "message_id": inbound.message_id,
+            "raw_body": inbound.raw_body,
+            "body_for_agent": inbound.body_for_agent,
+            "received_at": inbound.received_at,
+        }
+        return self._request("POST", "/v1/agent/run", payload)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = None
+        headers = {"User-Agent": "VoidBotGatewayClient/0.1.0"}
+        if payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(
+            url=f"{self.base_url.rstrip('/')}{path}",
+            data=body,
+            headers=headers,
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"gateway HTTP {exc.code}: {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"gateway network error: {exc}") from exc

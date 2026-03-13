@@ -4,18 +4,22 @@ VoidBot is a minimal Python agent runtime designed around three ideas:
 
 - Borrow the lightweight execution loop and session persistence style from `nanobot`.
 - Borrow the provider compatibility and gateway/runtime separation from `openclaw`.
-- Keep the first version small: single session, CLI gateway, OpenAI-compatible model calls, tool loop.
+- Keep the first version small: single session, direct CLI or standalone gateway, OpenAI-compatible model calls, tool loop.
 
 ## Architecture
 
 ```text
-CLI Gateway
+CLI Agent
   -> AgentRuntime
     -> ContextBuilder
     -> SessionStore
     -> ToolRegistry
     -> ProviderRegistry
       -> OpenAI Compatible Provider
+
+Gateway Server
+  -> GatewayApplication
+    -> AgentRuntime
 ```
 
 See [docs/architecture.md](/home/mcallzbl/File2/Workshop/Projects/VoidBot/docs/architecture.md) for the layer breakdown and message flow.
@@ -25,7 +29,7 @@ See [docs/architecture.md](/home/mcallzbl/File2/Workshop/Projects/VoidBot/docs/a
 - Build runtime context from workspace metadata, system prompt, tool list, and session history
 - Call an OpenAI-compatible chat completions endpoint
 - Execute tools and feed tool results back into the model loop
-- Run as a single-session CLI gateway
+- Run as a direct CLI agent or through a standalone gateway process
 - Support provider presets for:
   - `openai_chatgpt`
   - `zhipu_coding_plan`
@@ -47,16 +51,36 @@ See [docs/architecture.md](/home/mcallzbl/File2/Workshop/Projects/VoidBot/docs/a
 
 You can also start from [config.example.json](/home/mcallzbl/File2/Workshop/Projects/VoidBot/config.example.json).
 
-2. Run one turn:
+2. Put your real config in `config.json` in the current directory.
+
+3. Start the CLI directly:
 
 ```bash
-/home/mcallzbl/.local/bin/uv run voidbot chat --config /home/mcallzbl/File2/Workshop/Projects/VoidBot/config.example.json --message "Summarize this repository"
+uv run voidbot
 ```
 
-3. Run interactive mode:
+4. Run one turn locally:
 
 ```bash
-/home/mcallzbl/.local/bin/uv run voidbot chat --config /path/to/config.json
+uv run voidbot --message "Summarize this repository"
+```
+
+5. Start the standalone gateway:
+
+```bash
+uv run voidbot gateway
+```
+
+6. Call the agent through the gateway:
+
+```bash
+uv run voidbot --via gateway --message "Summarize this repository"
+```
+
+7. Run interactive mode with automatic fallback:
+
+```bash
+uv run voidbot --via auto
 ```
 
 ## Config Fields
@@ -70,10 +94,17 @@ You can also start from [config.example.json](/home/mcallzbl/File2/Workshop/Proj
 - `max_iterations`: max tool-call rounds in one turn
 - `history_limit`: number of previous messages to include
 - `system_prompt`: optional custom system prompt
+- `gateway_host`: default gateway bind host
+- `gateway_port`: default gateway bind port
+- `gateway_url`: optional default gateway URL for CLI client mode
+- `cli_via`: default CLI behavior, one of `local`, `gateway`, or `auto`
 
 ## Notes
 
-- The current gateway is CLI-only and single-session by design.
+- The current runtime is single-session by design.
 - The model layer is deliberately OpenAI-compatible first, so adding more gateways later is straightforward.
 - The current built-in tools are `list_dir`, `read_file`, `write_file`, and `run_command`.
 - Every inbound request gets `session_id`, `run_id`, and `message_id` before entering the runtime.
+- `voidbot agent --via auto` tries the gateway first, then falls back to local execution.
+- `voidbot` without a subcommand starts the interactive CLI.
+- `voidbot gateway` starts the gateway listener.

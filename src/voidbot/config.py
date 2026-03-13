@@ -23,6 +23,10 @@ class AppConfig:
     history_limit: int = 24
     system_prompt: str | None = None
     request_timeout: int = 120
+    gateway_host: str = "127.0.0.1"
+    gateway_port: int = 8787
+    gateway_url: str | None = None
+    cli_via: str = "local"
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> "AppConfig":
@@ -46,14 +50,29 @@ class AppConfig:
             if data.get("system_prompt")
             else None,
             request_timeout=int(data.get("request_timeout") or 120),
+            gateway_host=str(data.get("gateway_host") or "127.0.0.1"),
+            gateway_port=int(data.get("gateway_port") or 8787),
+            gateway_url=str(data["gateway_url"]) if data.get("gateway_url") else None,
+            cli_via=str(data.get("cli_via") or "local"),
         )
 
 
-def load_config(config_path: str | Path | None) -> AppConfig:
+def load_config(
+    config_path: str | Path | None,
+    *,
+    require_api_key: bool = True,
+) -> AppConfig:
     """Load config from JSON file and environment."""
     payload: dict[str, Any] = {}
+    path: Path | None = None
     if config_path:
         path = Path(config_path).expanduser().resolve()
+    else:
+        default_path = Path("config.json")
+        if default_path.exists():
+            path = default_path.resolve()
+
+    if path:
         payload = json.loads(path.read_text(encoding="utf-8"))
 
     env_map = {
@@ -67,13 +86,17 @@ def load_config(config_path: str | Path | None) -> AppConfig:
         "history_limit": os.getenv("VOIDBOT_HISTORY_LIMIT"),
         "system_prompt": os.getenv("VOIDBOT_SYSTEM_PROMPT"),
         "request_timeout": os.getenv("VOIDBOT_REQUEST_TIMEOUT"),
+        "gateway_host": os.getenv("VOIDBOT_GATEWAY_HOST"),
+        "gateway_port": os.getenv("VOIDBOT_GATEWAY_PORT"),
+        "gateway_url": os.getenv("VOIDBOT_GATEWAY_URL"),
+        "cli_via": os.getenv("VOIDBOT_CLI_VIA"),
     }
     for key, value in env_map.items():
         if value not in (None, ""):
             payload[key] = value
 
     config = AppConfig.from_mapping(payload)
-    if not config.api_key:
+    if require_api_key and not config.api_key:
         raise ValueError(
             "api_key is required. Set it in config JSON or VOIDBOT_API_KEY."
         )

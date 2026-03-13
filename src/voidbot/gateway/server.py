@@ -1,0 +1,119 @@
+"""Standalone gateway server."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from voidbot.agent import AgentRuntime
+from voidbot.gateway.messages import InboundMessageContext
+
+
+@dataclass(slots=True)
+class GatewayApplication:
+    """HTTP-facing gateway wrapper around the agent runtime."""
+
+    runtime: AgentRuntime
+
+    def health(self) -> dict[str, Any]:
+        """Return gateway health."""
+        return {
+            "ok": True,
+            "provider": self.runtime.config.provider,
+            "workspace": str(self.runtime.config.workspace),
+        }
+
+    def run_agent(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Execute one agent turn from a gateway request."""
+        body_for_agent = str(payload.get("body_for_agent") or "").strip()
+        raw_body = str(payload.get("raw_body") or body_for_agent)
+        if not body_for_agent:
+            raise ValueError("body_for_agent is required")
+
+        inbound = InboundMessageContext(
+            session_id=str(payload.get("session_id") or "main"),
+            run_id=str(payload["run_id"]) if payload.get("run_id") else None,
+            message_id=str(payload["message_id"]) if payload.get("message_id") else None,
+            received_at=str(payload["received_at"]) if payload.get("received_at") else None,
+            raw_body=raw_body,
+            body_for_agent=body_for_agent,
+        )
+        result = self.runtime.run_turn(inbound)
+        return {
+            "ok": True,
+            "session_id": inbound.session_id,
+            "run_id": inbound.run_id,
+            "message_id": inbound.message_id,
+            "reply": result.reply,
+            "iterations": result.iterations,
+            "tool_events": result.tool_events,
+        }
+
+
+def create_gateway_handler(application: GatewayApplication) -> type[BaseHTTPRequestHandler]:
+    """Create a request handler bound to the given application."""
+
+    class GatewayRequestHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/health":
+                self._send_json(200, application.health())
+                return
+            self._send_json(404, {"ok": False, "error": "not found"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            if self.path != "/v1/agent/run":
+                self._send_json(404, {"ok": False, "error": "not found"})
+                return
+
+            try:
+                payload = self._read_json_body()
+                response = application.run_agent(payload)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            except Exception as exc:  # pragma: no cover
+                self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            self._send_json(200, response)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
+            return
+
+        def _read_json_body(self) -> dict[str, Any]:
+            content_length = int(self.headers.get("Content-Length") or "0")
+            if content_length <= 0:
+                return {}
+            raw = self.rfile.read(content_length)
+            decoded = json.loads(raw.decode("utf-8"))
+            if not isinstance(decoded, dict):
+                raise ValueError("request body must be a JSON object")
+            return decoded
+
+        def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status_code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return GatewayRequestHandler
+
+
+def run_gateway_server(
+    application: GatewayApplication,
+    host: str,
+    port: int,
+) -> None:
+    """Run the gateway forever."""
+    server = ThreadingHTTPServer((host, port), create_gateway_handler(application))
+    print(f"VoidBot gateway listening on http://{host}:{port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

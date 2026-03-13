@@ -13,14 +13,17 @@
 Files:
 
 - `src/voidbot/gateway/cli.py`
+- `src/voidbot/gateway/client.py`
 - `src/voidbot/gateway/messages.py`
+- `src/voidbot/gateway/server.py`
 
 Responsibilities:
 
 - Parse CLI input
 - Normalize inbound text into `InboundMessageContext`
 - Generate `session_id`, `run_id`, and `message_id`
-- Hand normalized input to the runtime layer
+- Either call the local runtime directly or send the request to a standalone gateway server
+- Accept HTTP requests and forward them to the same runtime implementation
 
 ### 2. Runtime
 
@@ -76,7 +79,7 @@ Responsibilities:
 ```text
 CLI input
   -> InboundMessageContext
-  -> AgentRuntime.run_turn()
+  -> local AgentRuntime.run_turn()
   -> ContextBuilder.build_messages()
   -> Provider.chat()
   -> LLMResponse
@@ -87,15 +90,24 @@ CLI input
   -> JSONL session persistence
 ```
 
+```text
+CLI input
+  -> GatewayClient
+  -> Gateway HTTP server
+  -> GatewayApplication
+  -> AgentRuntime.run_turn()
+  -> final JSON response
+```
+
 ## Why This Matches openclaw + nanobot
 
 - From `nanobot`: the loop is kept simple and centered on normalized `LLMResponse`, tool schemas, and append-only history.
-- From `openclaw`: gateway context is explicit, provider presets are registry-driven, and compatibility logic is separated from the loop.
+- From `openclaw`: gateway context is explicit, direct and gateway modes coexist, provider presets are registry-driven, and compatibility logic is separated from the loop.
 
 ## Planned Next Extensions
 
 - Streaming output adapter
-- HTTP/WebSocket gateway in addition to CLI
+- WebSocket gateway and event streaming in addition to the current HTTP gateway
 - More providers and provider-specific compat patches
 - Safer command execution policies and approval hooks
 - Multiple sessions and session routing
