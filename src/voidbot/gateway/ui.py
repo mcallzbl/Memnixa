@@ -20,6 +20,7 @@ from rich.table import Table
 from rich.text import Text
 
 from voidbot.config import AppConfig, get_cli_history_path
+from voidbot.i18n import t
 
 
 PROMPT_STYLE = Style.from_dict(
@@ -89,26 +90,28 @@ class TerminalUI:
             Rule(
                 title=(
                     "[bold #7aa2f7]VoidBot[/bold #7aa2f7] "
-                    "[#9aa5ce]terminal agent[/#9aa5ce]"
+                    f"[#9aa5ce]{t('ui.title')}[/#9aa5ce]"
                 ),
                 style="#414868",
             )
         )
         details = [
-            f"mode={self.via}",
-            f"provider={self.active_provider_id} {self.active_provider_label}"
+            t("ui.mode", value=self.via),
+            t(
+                "ui.provider",
+                id=self.active_provider_id,
+                label=self.active_provider_label,
+            )
             if self.config
-            else "provider=(gateway-only)",
-            f"model={self.active_model_name}",
+            else t("ui.provider_gateway"),
+            t("ui.model", value=self.active_model_name),
         ]
         if self.gateway_url:
-            details.append(f"gateway={self.gateway_url}")
+            details.append(t("ui.gateway", value=self.gateway_url))
         self.console.print(
             Panel.fit(
-                "\n".join(details)
-                + "\nEnter submit, Esc+Enter newline, Ctrl+L clear screen"
-                + "\n/use <id> 切换模型, /models 查看可用模型",
-                title="[bold #c0caf5]Session[/bold #c0caf5]",
+                "\n".join(details) + f"\n{t('ui.welcome')}" + f"\n{t('ui.model_help')}",
+                title=f"[bold #c0caf5]{t('ui.session')}[/bold #c0caf5]",
                 border_style="#7aa2f7",
                 padding=(0, 1),
             )
@@ -119,8 +122,8 @@ class TerminalUI:
         return self.session.prompt(
             HTML(
                 "<prompt.border>┃</prompt.border> "
-                "<prompt.label>主人</prompt.label> "
-                "<prompt>输入消息</prompt>\n"
+                f"<prompt.label>{t('ui.user')}</prompt.label> "
+                f"<prompt>{t('ui.prompt.input')}</prompt>\n"
                 "<prompt.border>╰─➤ </prompt.border>"
             ),
             bottom_toolbar=self._bottom_toolbar,
@@ -132,11 +135,7 @@ class TerminalUI:
     def busy(self) -> Status:
         """Create the transient busy indicator."""
         spinner = "dots" if self.via != "gateway" else "line"
-        label = (
-            "VoidBot 正在思考与调用工具"
-            if self.via != "gateway"
-            else "VoidBot 正在等待 gateway 返回"
-        )
+        label = t("ui.busy.local") if self.via != "gateway" else t("ui.busy.gateway")
         return self.console.status(f"[#9ece6a]{label}[/#9ece6a]", spinner=spinner)
 
     def render_turn(self, user_message: str, result: dict) -> None:
@@ -146,7 +145,7 @@ class TerminalUI:
         self.console.print(
             Panel(
                 Text(user_message.strip() or "(empty)", style="#c0caf5"),
-                title="[bold #f7768e]主人[/bold #f7768e]",
+                title=f"[bold #f7768e]{t('ui.user')}[/bold #f7768e]",
                 border_style="#414868",
                 padding=(0, 1),
             )
@@ -159,7 +158,7 @@ class TerminalUI:
         self.console.print(
             Panel(
                 Markdown(reply_text or "(no reply)"),
-                title="[bold #7aa2f7]小月[/bold #7aa2f7]",
+                title=f"[bold #7aa2f7]{t('ui.assistant')}[/bold #7aa2f7]",
                 subtitle=_build_reply_subtitle(result),
                 subtitle_align="right",
                 border_style="#7aa2f7",
@@ -171,7 +170,7 @@ class TerminalUI:
         if meta.get("fallback") == "local":
             self.console.print(
                 Text(
-                    f"gateway 不可用，已回退本地执行: {meta.get('gateway_error')}",
+                    t("ui.fallback", error=meta.get("gateway_error")),
                     style="#e0af68",
                 )
             )
@@ -180,12 +179,16 @@ class TerminalUI:
         gateway = self.gateway_url or "-"
         return HTML(
             "<bottom>"
-            f" via {self.via} "
-            f"• provider {self.active_provider_id}:{self.active_provider_label} "
-            f"• model {self.active_model_name} "
-            f"• gateway {gateway} "
-            "• exit quit/exit "
-            "</bottom>"
+            + t(
+                "ui.toolbar",
+                via=self.via,
+                provider_id=self.active_provider_id,
+                provider_label=self.active_provider_label,
+                model=self.active_model_name,
+                gateway=gateway,
+            )
+            + t("ui.exit_hint")
+            + "</bottom>"
         )
 
     def _apply_result_state(self, result: dict) -> None:
@@ -217,7 +220,7 @@ def run_terminal_loop(
             ui.console.print()
             break
         except KeyboardInterrupt:
-            ui.console.print(Text("输入已取消", style="#e0af68"))
+            ui.console.print(Text(t("ui.input_cancelled"), style="#e0af68"))
             continue
         if not user_message:
             continue
@@ -281,7 +284,10 @@ def _build_reply_subtitle(result: dict) -> str:
     provider = result.get("provider_id") or "?"
     model = result.get("model_name") or "(unknown)"
     return (
-        f"mode={result.get('mode')} · iter={result.get('iterations')} · "
-        f"tools={tool_count} · provider={provider} · model={model} · "
-        f"run={result.get('run_id')}"
+        f"{t('reply.mode', value=result.get('mode'))} · "
+        f"{t('reply.iter', value=result.get('iterations'))} · "
+        f"{t('reply.tools', value=tool_count)} · "
+        f"{t('reply.provider', value=provider)} · "
+        f"{t('reply.model', value=model)} · "
+        f"{t('reply.run', value=result.get('run_id'))}"
     )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from voidbot.config import AppConfig, ProviderConfig
+from voidbot.i18n import t
 from voidbot.providers.openai_compatible import OpenAICompatibleProvider
 from voidbot.providers.registry import get_provider_spec
 
@@ -28,7 +29,11 @@ class ProviderManager:
                 return profile
         available = ", ".join(profile.id for profile in self.list_profiles())
         raise ValueError(
-            f"unknown provider id '{provider_id}', expected one of: {available}"
+            t(
+                "agent.provider.unknown",
+                provider_id=provider_id,
+                available=available,
+            )
         )
 
     def build(self, provider_id: str | None = None) -> OpenAICompatibleProvider:

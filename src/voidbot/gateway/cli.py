@@ -22,6 +22,7 @@ from voidbot.gateway.client import GatewayClient
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.server import GatewayApplication, run_gateway_server
 from voidbot.gateway.ui import render_single_turn, run_terminal_loop
+from voidbot.i18n import t
 from voidbot.session import SessionStore
 
 
@@ -29,35 +30,35 @@ def build_parser() -> argparse.ArgumentParser:
     """Build CLI parser."""
     parser = argparse.ArgumentParser(
         prog="voidbot",
-        description="VoidBot CLI, gateway, config, and data tools",
+        description=t("cli.description"),
     )
     _add_agent_arguments(parser)
     subparsers = parser.add_subparsers(dest="command", required=False)
 
     agent_parser = subparsers.add_parser(
         "agent",
-        help="Run the agent locally or via gateway",
+        help=t("cli.help.agent"),
     )
     _add_agent_arguments(agent_parser)
 
     chat_parser = subparsers.add_parser(
         "chat",
-        help="Backward-compatible alias of agent",
+        help=t("cli.help.chat"),
     )
     _add_agent_arguments(chat_parser)
 
-    gateway_parser = subparsers.add_parser("gateway", help="Run the gateway server")
+    gateway_parser = subparsers.add_parser("gateway", help=t("cli.help.gateway"))
     gateway_parser.add_argument(
         "--config",
         type=Path,
-        help=_config_help_text(),
+        help=t("cli.help.gateway_config"),
     )
-    gateway_parser.add_argument("--host", help="Gateway bind host")
-    gateway_parser.add_argument("--port", type=int, help="Gateway bind port")
+    gateway_parser.add_argument("--host", help=t("cli.help.gateway_host"))
+    gateway_parser.add_argument("--port", type=int, help=t("cli.help.gateway_port"))
 
     config_parser = subparsers.add_parser(
         "config",
-        help="Manage the user-level VoidBot config in ~/.voidbot",
+        help=t("cli.help.config"),
     )
     config_subparsers = config_parser.add_subparsers(
         dest="config_command",
@@ -65,25 +66,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync_parser = config_subparsers.add_parser(
         "sync",
-        help="Create or incrementally update ~/.voidbot/config.json from the example template",
+        help=t("cli.help.config.sync"),
     )
     sync_parser.add_argument(
         "--path",
         action="store_true",
-        help="Print the target config path after syncing",
+        help=t("cli.help.config.path_flag"),
     )
     config_subparsers.add_parser(
         "path",
-        help="Print the default user-level config path",
+        help=t("cli.help.config.path"),
     )
     config_subparsers.add_parser(
         "open",
-        help="Open the default config file with the system default application",
+        help=t("cli.help.config.open"),
     )
 
     data_parser = subparsers.add_parser(
         "data",
-        help="Inspect the SQLite-backed stored sessions and messages",
+        help=t("cli.help.data"),
     )
     data_subparsers = data_parser.add_subparsers(
         dest="data_command",
@@ -91,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dump_parser = data_subparsers.add_parser(
         "dump",
-        help="Print stored sessions and messages from the SQLite database",
+        help=t("cli.help.data.dump"),
     )
     dump_parser.add_argument(
         "--config",
@@ -100,12 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dump_parser.add_argument(
         "--session-id",
-        help="Optional session id filter",
+        help=t("cli.help.data.session_id"),
     )
     dump_parser.add_argument(
         "--limit",
         type=int,
-        help="Limit the number of returned messages",
+        help=t("cli.help.data.limit"),
     )
 
     return parser
@@ -151,10 +152,7 @@ def main() -> None:
 
 
 def _config_help_text() -> str:
-    return (
-        "Path to a JSON config file. "
-        f"Default lookup: ./config.json, then {get_default_config_path()}"
-    )
+    return t("cli.help.config_path", path=get_default_config_path())
 
 
 def _add_agent_arguments(parser: argparse.ArgumentParser) -> None:
@@ -163,19 +161,19 @@ def _add_agent_arguments(parser: argparse.ArgumentParser) -> None:
         type=Path,
         help=_config_help_text(),
     )
-    parser.add_argument("--message", "-m", help="Send one message and exit")
+    parser.add_argument("--message", "-m", help=t("cli.help.message"))
     parser.add_argument(
         "--via",
         choices=("local", "gateway", "auto"),
         default=None,
-        help="Choose how the CLI reaches the agent runtime.",
+        help=t("cli.help.via"),
     )
     parser.add_argument(
         "--gateway-url",
-        help="Gateway base URL, e.g. http://127.0.0.1:8787",
+        help=t("cli.help.gateway_url"),
     )
-    parser.add_argument("--gateway-host", help="Gateway host override")
-    parser.add_argument("--gateway-port", type=int, help="Gateway port override")
+    parser.add_argument("--gateway-host", help=t("cli.help.gateway_host"))
+    parser.add_argument("--gateway-port", type=int, help=t("cli.help.gateway_port"))
 
 
 def run_agent_command(
@@ -250,15 +248,15 @@ def run_config_sync_command(*, show_path: bool) -> None:
     """Create or incrementally update the default user-level config."""
     config_path, created, added_paths = sync_default_config()
     verb = "created" if created else "updated"
-    print(f"VoidBot config {verb}: {config_path}")
+    print(t(f"config.sync.{verb}", path=config_path))
     if added_paths:
-        print("Added missing fields:")
+        print(t("config.sync.added_fields"))
         for path in added_paths:
             print(f"  - {path}")
     else:
-        print("No missing fields were added.")
+        print(t("config.sync.no_changes"))
     if show_path:
-        print(f"VoidBot home: {get_voidbot_home()}")
+        print(t("config.sync.home", path=get_voidbot_home()))
 
 
 def run_config_path_command() -> None:
@@ -270,7 +268,7 @@ def run_config_open_command() -> None:
     """Open the default config file."""
     config_path, _, _ = sync_default_config()
     _open_path(config_path)
-    print(f"Opened {config_path}")
+    print(t("config.opened", path=config_path))
 
 
 def run_data_dump_command(
@@ -317,9 +315,7 @@ def _run_one_turn(
         return _run_via_gateway(inbound, gateway_url)
     except Exception as exc:
         if config is None:
-            raise RuntimeError(
-                f"gateway call failed and no local config is available for fallback: {exc}"
-            ) from exc
+            raise RuntimeError(t("agent.auto_no_fallback", error=exc)) from exc
         result = _run_local(inbound, config)
         result["meta"] = {"fallback": "local", "gateway_error": str(exc)}
         return result
@@ -327,7 +323,7 @@ def _run_one_turn(
 
 def _run_local(inbound: InboundMessageContext, config: AppConfig | None) -> dict:
     if config is None:
-        raise ValueError("local mode requires a config with provider credentials")
+        raise ValueError(t("agent.local_requires_config"))
     app = build_app(config)
     result = app.runtime.run_turn(inbound)
     return {
@@ -347,7 +343,7 @@ def _run_local(inbound: InboundMessageContext, config: AppConfig | None) -> dict
 
 def _run_via_gateway(inbound: InboundMessageContext, gateway_url: str | None) -> dict:
     if not gateway_url:
-        raise ValueError("gateway mode requires --gateway-url or gateway config")
+        raise ValueError(t("agent.gateway_requires_url"))
     client = GatewayClient(gateway_url)
     response = client.run_agent(inbound)
     response["mode"] = "gateway"

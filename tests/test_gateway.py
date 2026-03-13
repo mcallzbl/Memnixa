@@ -166,6 +166,12 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("VoidBot config updated", output)
         self.assertIn("default_provider", output)
 
+    def test_parser_description_switches_with_locale(self) -> None:
+        with patch.dict("os.environ", {"VOIDBOT_LANG": "zh-CN"}, clear=False):
+            parser = build_parser()
+
+        self.assertIn("命令行", parser.description)
+
     def test_config_path_command_prints_default_path(self) -> None:
         buffer = io.StringIO()
         with patch("sys.stdout", buffer):
@@ -174,12 +180,14 @@ class GatewayTests(unittest.TestCase):
         self.assertIn(".voidbot/config.json", buffer.getvalue())
 
     def test_config_open_command_opens_synced_path(self) -> None:
+        buffer = io.StringIO()
         with patch(
             "voidbot.gateway.cli.sync_default_config",
             return_value=(Path("/tmp/.voidbot/config.json"), True, []),
         ):
             with patch("voidbot.gateway.cli._open_path") as open_path:
-                run_config_open_command()
+                with patch("sys.stdout", buffer):
+                    run_config_open_command()
 
         open_path.assert_called_once_with(Path("/tmp/.voidbot/config.json"))
 

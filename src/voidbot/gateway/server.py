@@ -10,6 +10,7 @@ from typing import Any
 from voidbot.agent import AgentRuntime
 from voidbot.channels.manager import ChannelManager
 from voidbot.gateway.messages import InboundMessageContext
+from voidbot.i18n import t
 
 
 @dataclass(slots=True)
@@ -129,7 +130,7 @@ def run_gateway_server(
     if application.channel_manager:
         application.channel_manager.start_background()
     server = ThreadingHTTPServer((host, port), create_gateway_handler(application))
-    print(f"VoidBot gateway listening on http://{host}:{port}")
+    print(t("gateway.listening", host=host, port=port))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

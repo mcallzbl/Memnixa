@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from voidbot.agent import AgentRuntime
 from voidbot.config import AppConfig, ProviderConfig
@@ -147,10 +148,24 @@ class AgentRuntimeTests(unittest.TestCase):
 
             result = runtime.run_turn(inbound)
 
-        self.assertIn("可用模型列表", result.reply)
+        self.assertIn("Available models", result.reply)
         self.assertIn("1. Model One", result.reply)
         self.assertIn("2. Model Two", result.reply)
         self.assertEqual(result.provider_id, "1")
+
+    def test_models_command_uses_chinese_when_locale_is_zh(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runtime = self._make_runtime(Path(temp_dir))
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="/models",
+                body_for_agent="/models",
+            )
+
+            with patch.dict("os.environ", {"VOIDBOT_LANG": "zh-CN"}, clear=False):
+                result = runtime.run_turn(inbound)
+
+        self.assertIn("可用模型列表", result.reply)
 
     def test_use_command_switches_provider_for_session(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -160,7 +175,7 @@ class AgentRuntimeTests(unittest.TestCase):
                 raw_body="/use 2",
                 body_for_agent="/use 2",
             )
-            runtime.run_turn(switch)
+            switch_result = runtime.run_turn(switch)
 
             followup = InboundMessageContext(
                 session_id="main",
@@ -174,6 +189,7 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(state.provider_id, "2")
         self.assertEqual(result.provider_id, "2")
         self.assertEqual(result.model_name, "model-two")
+        self.assertIn("Switched to model 2", switch_result.reply)
         self.assertIn("model-two", result.reply)
 
 

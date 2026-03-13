@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from voidbot.config import AppConfig
 from voidbot.context import ContextBuilder
 from voidbot.gateway.messages import InboundMessageContext
+from voidbot.i18n import t
 from voidbot.models import RunTurnResult
 from voidbot.providers.manager import ProviderManager
 from voidbot.session import SessionState, SessionStore
@@ -173,9 +174,11 @@ class AgentRuntime:
                 inbound.session_id,
                 provider_id=profile.id,
             )
-            reply = (
-                f"已切换到模型 {profile.id}: "
-                f"{profile.label or profile.preset} / {profile.model or '(default)'}"
+            reply = t(
+                "agent.use.switched",
+                id=profile.id,
+                label=profile.label or profile.preset,
+                model=profile.model or "(default)",
             )
             self._record_control_command(
                 inbound,
@@ -225,7 +228,7 @@ class AgentRuntime:
 
     def _format_models(self, active_provider_id: str | None) -> str:
         current_id = active_provider_id or self.config.default_provider
-        lines = ["可用模型列表:"]
+        lines = [t("agent.models.title")]
         for profile in self.providers.list_profiles():
             description = self.providers.describe(profile.id)
             marker = "*" if description["id"] == current_id else " "
@@ -234,5 +237,5 @@ class AgentRuntime:
                 f"{description['label']} "
                 f"[preset={description['preset']}, model={description['model']}]"
             )
-        lines.append("使用 `/use <id>` 可切换当前会话的模型。")
+        lines.append(t("agent.models.switch_hint"))
         return "\n".join(lines)
