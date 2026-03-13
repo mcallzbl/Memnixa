@@ -179,7 +179,10 @@ class AgentRuntime:
                 tool_event = {
                     "tool_name": tool_call.name,
                     "arguments": tool_call.arguments,
-                    "result": result,
+                    "result": result.as_dict(
+                        name=tool_call.name,
+                        arguments=tool_call.arguments,
+                    ),
                     "run_id": inbound.run_id,
                 }
                 tool_events.append(tool_event)

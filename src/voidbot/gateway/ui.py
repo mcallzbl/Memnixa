@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from typing import Callable
 
 from prompt_toolkit import PromptSession
@@ -263,8 +264,8 @@ def _build_key_bindings() -> KeyBindings:
 
 
 def _render_tool_event(event: dict, index: int) -> Panel:
-    arguments = str(event.get("arguments") or "{}")
-    result = str(event.get("result") or "")
+    arguments = _stringify_tool_payload(event.get("arguments") or {})
+    result = _stringify_tool_payload(event.get("result") or {})
     if len(result) > 800:
         result = result[:800] + "\n...[truncated]"
 
@@ -277,6 +278,12 @@ def _render_tool_event(event: dict, index: int) -> Panel:
         border_style="#2ac3de",
         padding=(0, 1),
     )
+
+
+def _stringify_tool_payload(value: object) -> str:
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, indent=2)
+    return str(value)
 
 
 def _build_reply_subtitle(result: dict) -> str:
