@@ -13,6 +13,7 @@ from voidbot.config import AppConfig
 from voidbot.gateway.cli import (
     _run_one_turn,
     build_parser,
+    run_identity_bind_owner_command,
     run_config_add_model_command,
     run_config_open_command,
     run_config_path_command,
@@ -72,6 +73,9 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(runtime.last_inbound.launch_cwd, "/tmp/demo-launch")
         self.assertEqual(runtime.last_inbound.entrypoint_path, "/usr/local/bin/voidbot")
         self.assertEqual(runtime.last_inbound.python_executable, "/usr/bin/python3.12")
+        self.assertEqual(runtime.last_inbound.actor_identity_status, "owner")
+        self.assertEqual(runtime.last_inbound.actor_user_id, "owner")
+        self.assertTrue(runtime.last_inbound.actor_is_owner)
         self.assertIn("queue", application.health())
         application.shutdown()
 
@@ -177,6 +181,9 @@ class GatewayTests(unittest.TestCase):
         self.assertIsNotNone(inbound.launch_cwd)
         self.assertIsNotNone(inbound.entrypoint_path)
         self.assertIsNotNone(inbound.python_executable)
+        self.assertEqual(inbound.actor_identity_status, "owner")
+        self.assertEqual(inbound.actor_user_id, "owner")
+        self.assertTrue(inbound.actor_is_owner)
 
     def test_auto_mode_falls_back_to_local(self) -> None:
         config = AppConfig(api_key="test-key")
@@ -252,12 +259,16 @@ class GatewayTests(unittest.TestCase):
             ]
         )
         dump_args = parser.parse_args(["data", "dump"])
+        identity_args = parser.parse_args(
+            ["identity", "bind-owner", "--channel", "qq", "--external-id", "user-1"]
+        )
 
         self.assertEqual(sync_args.config_command, "sync")
         self.assertEqual(path_args.config_command, "path")
         self.assertEqual(open_args.config_command, "open")
         self.assertEqual(add_model_args.config_command, "add-model")
         self.assertEqual(dump_args.data_command, "dump")
+        self.assertEqual(identity_args.identity_command, "bind-owner")
 
     def test_config_sync_command_prints_added_fields(self) -> None:
         buffer = io.StringIO()
@@ -387,6 +398,11 @@ class GatewayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             config = AppConfig(database_path=Path(temp_dir) / "voidbot.db")
             with patch("voidbot.gateway.cli.load_config", return_value=config):
+                run_identity_bind_owner_command(
+                    config_path=None,
+                    channel="qq",
+                    external_id="openid-1",
+                )
                 buffer = io.StringIO()
                 with patch("sys.stdout", buffer):
                     run_data_dump_command(
@@ -398,6 +414,8 @@ class GatewayTests(unittest.TestCase):
         payload = json.loads(buffer.getvalue())
         self.assertIn("database_path", payload)
         self.assertIn("sessions", payload)
+        self.assertIn("users", payload)
+        self.assertIn("identities", payload)
         self.assertIn("messages", payload)
 
 

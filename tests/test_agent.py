@@ -253,6 +253,11 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("Channel: cli", system_prompt)
         self.assertIn("Capabilities: slash_commands, model_switch", system_prompt)
         self.assertIn("Source Mode: cli_local", system_prompt)
+        self.assertIn("## Actor Identity", system_prompt)
+        self.assertIn("Identity Status: owner", system_prompt)
+        self.assertIn("Actor Role: owner", system_prompt)
+        self.assertIn("Actor User ID: owner", system_prompt)
+        self.assertIn("Is Owner: true", system_prompt)
         self.assertIn("## Available Tools", system_prompt)
         self.assertEqual(
             runtime.providers.last_messages[1]["content"],
@@ -297,6 +302,9 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(state.metadata["runtime_mode"], "installed")
         self.assertEqual(state.metadata["install_mode"], "editable")
         self.assertEqual(state.metadata["channel_capabilities"], ["reply_status"])
+        self.assertEqual(state.metadata["actor_identity_status"], "unknown")
+        self.assertEqual(state.metadata["actor_role"], "unknown")
+        self.assertFalse(state.metadata["actor_is_owner"])
 
     def test_session_history_is_isolated_by_session_id(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -382,6 +390,24 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("install_mode: editable", result.reply)
         self.assertIn("source_mode: cli_local", result.reply)
         self.assertIn("entrypoint_path: /usr/local/bin/voidbot", result.reply)
+
+    def test_whoami_command_reports_current_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runtime = self._make_runtime(Path(temp_dir))
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="/whoami",
+                body_for_agent="/whoami",
+                source_mode="cli_local",
+                channel="cli",
+            )
+
+            result = runtime.run_turn(inbound)
+
+        self.assertIn("Current identity:", result.reply)
+        self.assertIn("identity_status: owner", result.reply)
+        self.assertIn("actor_user_id: owner", result.reply)
+        self.assertIn("actor_is_owner: true", result.reply)
 
     def test_use_command_switches_provider_for_session(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

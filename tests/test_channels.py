@@ -168,6 +168,68 @@ class ChannelManagerTests(unittest.TestCase):
         self.assertEqual(status["feishu"]["replying_count"], 0)
         self.assertEqual(status["feishu"]["replying_sessions"], [])
 
+    def test_bound_owner_direct_message_routes_to_main_session(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = AppConfig.from_mapping(
+                {
+                    "default_provider": "1",
+                    "providers": [
+                        {
+                            "id": "1",
+                            "preset": "openai_chatgpt",
+                            "api_key": "test-key",
+                        }
+                    ],
+                    "workspace": temp_dir,
+                    "database_path": str(Path(temp_dir) / ".voidbot/voidbot.db"),
+                    "channels": {
+                        "feishu": {
+                            "enabled": True,
+                            "app_id": "app-id",
+                            "app_secret": "secret",
+                        }
+                    },
+                }
+            )
+            runtime = FakeRuntime(config=config)
+            runtime.session.bind_identity(
+                channel="feishu",
+                external_id="ou_owner",
+                user_id="owner",
+                role="owner",
+            )
+            manager = ChannelManager(
+                runtime,
+                config.channels,
+                channel_factories={"feishu": FakeChannel},
+            )
+            message = InboundChannelMessage(
+                channel="feishu",
+                chat_id="oc_direct_chat",
+                sender_id="ou_owner",
+                body="hello owner",
+                reply_target="ou_owner",
+                reply_target_type="open_id",
+                message_id="msg-owner-1",
+                metadata={"chat_type": "p2p"},
+            )
+
+            asyncio.run(manager.handle_inbound(message))
+
+            state = runtime.session.get_session_state("main")
+
+        self.assertEqual(runtime.calls, ["main"])
+        channel = manager.channels["feishu"]
+        self.assertEqual(
+            channel.indicator_events,
+            [("start", "main"), ("stop", "main")],
+        )
+        self.assertIsNotNone(state)
+        self.assertEqual(state.metadata["actor_identity_status"], "owner")
+        self.assertEqual(state.metadata["actor_role"], "owner")
+        self.assertEqual(state.metadata["actor_user_id"], "owner")
+        self.assertTrue(state.metadata["actor_is_owner"])
+
 
 class _FakeFeishuMessageReactionAPI:
     def __init__(self) -> None:

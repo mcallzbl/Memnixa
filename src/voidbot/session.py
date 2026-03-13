@@ -44,6 +44,31 @@ class SessionCompaction:
 
 
 @dataclass(slots=True)
+class UserRecord:
+    """Stored canonical user."""
+
+    user_id: str
+    role: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+@dataclass(slots=True)
+class UserIdentityBinding:
+    """Stored external identity binding."""
+
+    id: int
+    channel: str
+    external_id: str
+    user_id: str
+    user_role: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+@dataclass(slots=True)
 class SessionStore:
     """SQLite-backed chat history and session metadata."""
 
@@ -77,6 +102,31 @@ class SessionStore:
                 connection.commit()
                 connection.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS users (
+                        user_id TEXT PRIMARY KEY,
+                        role TEXT NOT NULL,
+                        metadata_json TEXT NOT NULL DEFAULT '{}',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS user_identities (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        channel TEXT NOT NULL,
+                        external_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        metadata_json TEXT NOT NULL DEFAULT '{}',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        UNIQUE(channel, external_id)
+                    )
+                    """
+                )
+                connection.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS messages (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         session_id TEXT NOT NULL,
@@ -101,6 +151,12 @@ class SessionStore:
                         model_name TEXT,
                         created_at TEXT NOT NULL
                     )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_user_identities_user_id
+                    ON user_identities (user_id, id)
                     """
                 )
                 connection.execute(
@@ -234,6 +290,192 @@ class SessionStore:
         if channel:
             metadata["channel"] = channel
         return self.update_session_state(session_id, metadata=metadata)
+
+    def ensure_user(
+        self,
+        user_id: str,
+        *,
+        role: str = "user",
+        metadata: dict[str, Any] | None = None,
+    ) -> UserRecord:
+        """Ensure one canonical user exists."""
+        normalized_user_id = user_id.strip()
+        if not normalized_user_id:
+            raise ValueError("user_id is required")
+        normalized_role = role.strip().lower() or "user"
+        now = _utc_now()
+        current = self.get_user(normalized_user_id)
+        merged_metadata = dict(current.metadata if current else {})
+        if metadata:
+            merged_metadata.update(metadata)
+        resolved_role = normalized_role or (current.role if current else "user")
+        with self._lock:
+            with closing(self._connect()) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO users (user_id, role, metadata_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(user_id) DO UPDATE SET
+                        role = excluded.role,
+                        metadata_json = excluded.metadata_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        normalized_user_id,
+                        resolved_role,
+                        json.dumps(merged_metadata, ensure_ascii=False),
+                        current.created_at if current and current.created_at else now,
+                        now,
+                    ),
+                )
+                connection.commit()
+        return self.get_user(normalized_user_id) or UserRecord(
+            user_id=normalized_user_id,
+            role=resolved_role,
+            metadata=merged_metadata,
+            created_at=now,
+            updated_at=now,
+        )
+
+    def get_user(self, user_id: str) -> UserRecord | None:
+        """Load one canonical user."""
+        normalized_user_id = user_id.strip()
+        if not normalized_user_id:
+            return None
+        with self._lock:
+            with closing(self._connect()) as connection:
+                row = connection.execute(
+                    """
+                    SELECT user_id, role, metadata_json, created_at, updated_at
+                    FROM users
+                    WHERE user_id = ?
+                    """,
+                    (normalized_user_id,),
+                ).fetchone()
+        if row is None:
+            return None
+        metadata = json.loads(row["metadata_json"] or "{}")
+        if not isinstance(metadata, dict):
+            metadata = {}
+        return UserRecord(
+            user_id=str(row["user_id"]),
+            role=str(row["role"] or "user"),
+            metadata=metadata,
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    def bind_identity(
+        self,
+        *,
+        channel: str,
+        external_id: str,
+        user_id: str,
+        role: str = "user",
+        metadata: dict[str, Any] | None = None,
+    ) -> UserIdentityBinding:
+        """Bind one external identity to a canonical user."""
+        normalized_channel = channel.strip().lower()
+        normalized_external_id = external_id.strip()
+        normalized_user_id = user_id.strip()
+        if not normalized_channel:
+            raise ValueError("channel is required")
+        if not normalized_external_id:
+            raise ValueError("external_id is required")
+        if not normalized_user_id:
+            raise ValueError("user_id is required")
+
+        user = self.ensure_user(normalized_user_id, role=role)
+        now = _utc_now()
+        current = self.get_identity_binding(
+            channel=normalized_channel,
+            external_id=normalized_external_id,
+        )
+        merged_metadata = dict(current.metadata if current else {})
+        if metadata:
+            merged_metadata.update(metadata)
+
+        with self._lock:
+            with closing(self._connect()) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO user_identities (
+                        channel,
+                        external_id,
+                        user_id,
+                        metadata_json,
+                        created_at,
+                        updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(channel, external_id) DO UPDATE SET
+                        user_id = excluded.user_id,
+                        metadata_json = excluded.metadata_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        normalized_channel,
+                        normalized_external_id,
+                        user.user_id,
+                        json.dumps(merged_metadata, ensure_ascii=False),
+                        current.created_at if current and current.created_at else now,
+                        now,
+                    ),
+                )
+                connection.commit()
+        binding = self.get_identity_binding(
+            channel=normalized_channel,
+            external_id=normalized_external_id,
+        )
+        if binding is None:
+            raise RuntimeError("identity binding was not persisted")
+        return binding
+
+    def get_identity_binding(
+        self,
+        *,
+        channel: str,
+        external_id: str,
+    ) -> UserIdentityBinding | None:
+        """Resolve one identity binding."""
+        normalized_channel = channel.strip().lower()
+        normalized_external_id = external_id.strip()
+        if not normalized_channel or not normalized_external_id:
+            return None
+        with self._lock:
+            with closing(self._connect()) as connection:
+                row = connection.execute(
+                    """
+                    SELECT
+                        i.id,
+                        i.channel,
+                        i.external_id,
+                        i.user_id,
+                        i.metadata_json,
+                        i.created_at,
+                        i.updated_at,
+                        u.role AS user_role
+                    FROM user_identities AS i
+                    JOIN users AS u ON u.user_id = i.user_id
+                    WHERE i.channel = ? AND i.external_id = ?
+                    """,
+                    (normalized_channel, normalized_external_id),
+                ).fetchone()
+        if row is None:
+            return None
+        metadata = json.loads(row["metadata_json"] or "{}")
+        if not isinstance(metadata, dict):
+            metadata = {}
+        return UserIdentityBinding(
+            id=int(row["id"]),
+            channel=str(row["channel"]),
+            external_id=str(row["external_id"]),
+            user_id=str(row["user_id"]),
+            user_role=str(row["user_role"] or "user"),
+            metadata=metadata,
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
 
     def append(self, message: dict[str, Any], *, session_id: str = "main") -> None:
         """Append one raw message payload."""
@@ -542,6 +784,68 @@ class SessionStore:
             )
         return sessions
 
+    def list_users(self) -> list[dict[str, Any]]:
+        """Return all canonical users."""
+        with self._lock:
+            with closing(self._connect()) as connection:
+                rows = connection.execute(
+                    """
+                    SELECT user_id, role, metadata_json, created_at, updated_at
+                    FROM users
+                    ORDER BY user_id ASC
+                    """
+                ).fetchall()
+        users: list[dict[str, Any]] = []
+        for row in rows:
+            metadata = json.loads(row["metadata_json"] or "{}")
+            users.append(
+                {
+                    "user_id": str(row["user_id"]),
+                    "role": str(row["role"] or "user"),
+                    "metadata": metadata if isinstance(metadata, dict) else {},
+                    "created_at": str(row["created_at"]),
+                    "updated_at": str(row["updated_at"]),
+                }
+            )
+        return users
+
+    def list_identities(self) -> list[dict[str, Any]]:
+        """Return all stored external identity bindings."""
+        with self._lock:
+            with closing(self._connect()) as connection:
+                rows = connection.execute(
+                    """
+                    SELECT
+                        i.id,
+                        i.channel,
+                        i.external_id,
+                        i.user_id,
+                        i.metadata_json,
+                        i.created_at,
+                        i.updated_at,
+                        u.role AS user_role
+                    FROM user_identities AS i
+                    JOIN users AS u ON u.user_id = i.user_id
+                    ORDER BY i.channel ASC, i.external_id ASC
+                    """
+                ).fetchall()
+        identities: list[dict[str, Any]] = []
+        for row in rows:
+            metadata = json.loads(row["metadata_json"] or "{}")
+            identities.append(
+                {
+                    "id": int(row["id"]),
+                    "channel": str(row["channel"]),
+                    "external_id": str(row["external_id"]),
+                    "user_id": str(row["user_id"]),
+                    "user_role": str(row["user_role"] or "user"),
+                    "metadata": metadata if isinstance(metadata, dict) else {},
+                    "created_at": str(row["created_at"]),
+                    "updated_at": str(row["updated_at"]),
+                }
+            )
+        return identities
+
     def list_messages(
         self,
         *,
@@ -597,6 +901,8 @@ class SessionStore:
         return {
             "database_path": str(self.path),
             "sessions": sessions,
+            "users": self.list_users(),
+            "identities": self.list_identities(),
             "messages": self.list_messages(session_id=session_id, limit=limit),
             "compactions": self.list_compactions(session_id=session_id),
         }

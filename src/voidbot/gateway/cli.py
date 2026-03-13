@@ -27,6 +27,7 @@ from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.run_queue import InMemoryRunQueue
 from voidbot.gateway.server import GatewayApplication, run_gateway_server
 from voidbot.gateway.ui import render_single_turn, run_terminal_loop
+from voidbot.identity import OWNER_USER_ID
 from voidbot.i18n import t
 from voidbot.providers.registry import get_provider_spec, list_provider_specs
 from voidbot.runtime_env import (
@@ -159,6 +160,43 @@ def build_parser() -> argparse.ArgumentParser:
         help=t("cli.help.data.limit"),
     )
 
+    identity_parser = subparsers.add_parser(
+        "identity",
+        help=t("cli.help.identity"),
+    )
+    identity_subparsers = identity_parser.add_subparsers(
+        dest="identity_command",
+        required=True,
+    )
+    bind_owner_parser = identity_subparsers.add_parser(
+        "bind-owner",
+        help=t("cli.help.identity.bind_owner"),
+    )
+    bind_owner_parser.add_argument(
+        "--config",
+        type=Path,
+        help=_config_help_text(),
+    )
+    bind_owner_parser.add_argument(
+        "--channel",
+        required=True,
+        help=t("cli.help.identity.channel"),
+    )
+    bind_owner_parser.add_argument(
+        "--external-id",
+        required=True,
+        help=t("cli.help.identity.external_id"),
+    )
+    list_parser = identity_subparsers.add_parser(
+        "list",
+        help=t("cli.help.identity.list"),
+    )
+    list_parser.add_argument(
+        "--config",
+        type=Path,
+        help=_config_help_text(),
+    )
+
     return parser
 
 
@@ -211,6 +249,17 @@ def main() -> None:
             session_id=args.session_id,
             limit=args.limit,
         )
+        return
+    if args.command == "identity":
+        if args.identity_command == "bind-owner":
+            run_identity_bind_owner_command(
+                config_path=args.config,
+                channel=args.channel,
+                external_id=args.external_id,
+            )
+            return
+        if args.identity_command == "list":
+            run_identity_list_command(config_path=args.config)
 
 
 def _config_help_text() -> str:
@@ -443,6 +492,43 @@ def run_data_dump_command(
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def run_identity_bind_owner_command(
+    *,
+    config_path: Path | None,
+    channel: str,
+    external_id: str,
+) -> None:
+    """Bind one external identity to the local owner."""
+    config = load_config(config_path, require_api_key=False)
+    store = SessionStore(config.storage_path)
+    binding = store.bind_identity(
+        channel=channel,
+        external_id=external_id,
+        user_id=OWNER_USER_ID,
+        role="owner",
+    )
+    print(
+        t(
+            "identity.bind_owner.saved",
+            channel=binding.channel,
+            external_id=binding.external_id,
+            user_id=binding.user_id,
+        )
+    )
+
+
+def run_identity_list_command(*, config_path: Path | None) -> None:
+    """Print stored canonical users and external identity bindings."""
+    config = load_config(config_path, require_api_key=False)
+    store = SessionStore(config.storage_path)
+    payload = {
+        "database_path": str(config.storage_path),
+        "users": store.list_users(),
+        "identities": store.list_identities(),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
 def _open_path(path: Path) -> None:
     """Open a path with the platform default application."""
     if os.name == "nt":
@@ -551,6 +637,11 @@ def _run_one_turn(
         launch_cwd=resolve_launch_cwd(),
         entrypoint_path=resolve_entrypoint_path(),
         python_executable=resolve_python_executable(),
+        actor_identity_status="owner",
+        actor_user_id=OWNER_USER_ID,
+        actor_role="owner",
+        actor_external_id=OWNER_USER_ID,
+        actor_is_owner=True,
     )
     if via == "local":
         return _run_local(inbound, config)

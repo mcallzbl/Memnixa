@@ -13,6 +13,12 @@ from voidbot.channels.typing import create_reply_indicator_callbacks
 from voidbot.config import ChannelsConfig
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.run_queue import InMemoryRunQueue
+from voidbot.identity import (
+    build_bound_identity,
+    build_unknown_identity,
+    is_direct_channel_message,
+    resolve_session_id_for_channel,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +75,14 @@ class ChannelManager:
             LOGGER.warning("Received message for unknown channel: %s", message.channel)
             return
 
+        actor = self._resolve_actor_identity(message)
+        message.resolved_session_id = resolve_session_id_for_channel(
+            actor=actor,
+            channel=message.channel,
+            chat_id=message.chat_id,
+            is_direct=is_direct_channel_message(message),
+        )
+
         inbound = InboundMessageContext(
             session_id=message.session_id,
             raw_body=message.raw_body or message.body,
@@ -79,6 +93,11 @@ class ChannelManager:
             source_mode="channel",
             channel=message.channel,
             capabilities=channel.capabilities,
+            actor_identity_status=actor.identity_status,
+            actor_user_id=actor.canonical_user_id,
+            actor_role=actor.role,
+            actor_external_id=actor.external_id,
+            actor_is_owner=actor.is_owner,
         )
         self._update_runtime_metadata(inbound)
         reply_indicator = create_reply_indicator_callbacks(
@@ -193,8 +212,41 @@ class ChannelManager:
             metadata["channel"] = inbound.channel
         if inbound.capabilities:
             metadata["channel_capabilities"] = list(inbound.capabilities)
+        metadata["actor_identity_status"] = inbound.actor_identity_status
+        metadata["actor_role"] = inbound.actor_role
+        metadata["actor_is_owner"] = inbound.actor_is_owner
+        if inbound.actor_user_id:
+            metadata["actor_user_id"] = inbound.actor_user_id
+        if inbound.actor_external_id:
+            metadata["actor_external_id"] = inbound.actor_external_id
         if metadata:
             updater(inbound.session_id, metadata=metadata)
+
+    def _resolve_actor_identity(self, message: InboundChannelMessage):
+        session_store = getattr(self.runtime, "session", None)
+        if session_store is None:
+            return build_unknown_identity(
+                channel=message.channel,
+                external_id=message.sender_id,
+            )
+        binding = getattr(session_store, "get_identity_binding", None)
+        if binding is None:
+            return build_unknown_identity(
+                channel=message.channel,
+                external_id=message.sender_id,
+            )
+        resolved = binding(channel=message.channel, external_id=message.sender_id)
+        if resolved is None:
+            return build_unknown_identity(
+                channel=message.channel,
+                external_id=message.sender_id,
+            )
+        return build_bound_identity(
+            channel=resolved.channel,
+            external_id=resolved.external_id,
+            canonical_user_id=resolved.user_id,
+            role=resolved.user_role,
+        )
 
     def start_background(self) -> None:
         """Start channel listeners on a dedicated asyncio loop thread."""

@@ -19,6 +19,8 @@ VoidBot is a Python agent runtime built around three ideas:
 - Let the gateway receive HTTP, Feishu, and QQ traffic
 - Store sessions, messages, and session metadata in SQLite
 - Configure multiple providers and switch models per session
+- Support canonical identity binding, with local CLI always treated as the owner
+- Let owner-bound direct messages share context with the local `main` session
 
 ## Installation
 
@@ -119,7 +121,51 @@ voidbot --message "Summarize this repository"
 voidbot gateway
 ```
 
-8. Inspect SQLite data
+8. Inspect the current identity inside a channel conversation
+
+First, send this to VoidBot from Feishu or QQ:
+
+```text
+/whoami
+```
+
+It returns the identity resolved for the current incoming message, including:
+
+- `identity_status`
+- `actor_user_id`
+- `actor_external_id`
+- `actor_is_owner`
+- `session_id`
+
+The most important field here is `actor_external_id`, because you will use it for binding.
+
+9. Bind that channel identity to the owner locally
+
+For Feishu:
+
+```bash
+voidbot identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
+```
+
+For QQ:
+
+```bash
+voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
+```
+
+After this, the system layer treats that external identity as the owner. The model does not decide this on its own.
+
+10. Continue chatting from the channel DM or the local CLI
+
+Current routing rules:
+
+- Local `cli` is always treated as the owner and always enters `main`
+- Direct messages bound to the owner also enter `main`
+- Unbound identities or group messages do not merge into `main`
+
+So once you bind a Feishu or QQ direct-message identity to the owner, the local CLI and that direct-message thread share the same context.
+
+11. Inspect SQLite data
 
 ```bash
 voidbot data dump
@@ -194,11 +240,36 @@ Inside a conversation:
 ```text
 /models
 /use 2
+/whoami
 ```
 
 - `/models` lists configured models
 - `/use <id>` switches only the current session
+- `/whoami` shows the identity resolution result for the current message
 - The selected provider id is stored in SQLite session metadata
+
+## Identity Binding
+
+If you want one Feishu or QQ direct-message conversation to share the owner's context with the local CLI, use this flow:
+
+1. Send `/whoami` in that direct-message conversation
+2. Copy the returned `actor_external_id`
+3. Run `voidbot identity bind-owner --channel <channel> --external-id <id>` locally
+4. Later direct messages from that bound identity are routed into the owner `main` session
+
+Available commands:
+
+```bash
+voidbot identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
+voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
+voidbot identity list
+```
+
+Notes:
+
+- `bind-owner` is a local CLI management command used to bind one external identity to the owner
+- `identity list` prints canonical users and stored external identity bindings
+- Binding direct-message identities is recommended before binding any group-side identities
 
 ## User Home
 

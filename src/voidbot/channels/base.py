@@ -32,9 +32,12 @@ class InboundChannelMessage:
     message_id: str = field(default_factory=_new_id)
     received_at: str = field(default_factory=_now_utc)
     metadata: dict[str, Any] = field(default_factory=dict)
+    resolved_session_id: str | None = None
 
     @property
     def session_id(self) -> str:
+        if self.resolved_session_id:
+            return self.resolved_session_id
         return f"{self.channel}:{self.chat_id}"
 
 

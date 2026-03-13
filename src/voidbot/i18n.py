@@ -14,6 +14,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "cli.help.gateway": "Run the gateway server",
         "cli.help.config": "Manage the user-level VoidBot config in ~/.voidbot",
         "cli.help.data": "Inspect the SQLite-backed stored sessions and messages",
+        "cli.help.identity": "Manage canonical users and external identity bindings",
+        "cli.help.identity.bind_owner": "Bind one channel identity to the local owner",
+        "cli.help.identity.list": "Print canonical users and bound external identities",
+        "cli.help.identity.channel": "Channel name, for example qq or feishu",
+        "cli.help.identity.external_id": "Channel-specific sender id such as open_id",
         "cli.help.config.sync": (
             "Create or incrementally update ~/.voidbot/config.json from the example template"
         ),
@@ -73,6 +78,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "config.add_model.provider_item": (
             "  - {id}. {label} [preset={preset}, model={model}]"
         ),
+        "identity.bind_owner.saved": (
+            "Bound {channel}:{external_id} to owner user {user_id}"
+        ),
         "gateway.listening": "VoidBot gateway listening on http://{host}:{port}",
         "ui.title": "terminal agent",
         "ui.session": "Session",
@@ -82,7 +90,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ui.model": "model={value}",
         "ui.gateway": "gateway={value}",
         "ui.welcome": "Enter submit, Esc+Enter newline, Ctrl+L clear screen",
-        "ui.model_help": "/use <id> switch model, /models list models, /runtime show runtime",
+        "ui.model_help": "/use <id> switch model, /models list models, /runtime show runtime, /whoami show identity",
         "ui.prompt.input": "Message",
         "ui.user": "User",
         "ui.assistant": "Assistant",
@@ -95,6 +103,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "agent.models.title": "Available models:",
         "agent.models.switch_hint": "Use `/use <id>` to switch the current session model.",
         "agent.runtime.title": "Current runtime:",
+        "agent.identity.title": "Current identity:",
+        "agent.identity.status": "identity_status: {value}",
+        "agent.identity.role": "actor_role: {value}",
+        "agent.identity.user_id": "actor_user_id: {value}",
+        "agent.identity.external_id": "actor_external_id: {value}",
+        "agent.identity.is_owner": "actor_is_owner: {value}",
+        "agent.identity.channel": "channel: {value}",
+        "agent.identity.session": "session_id: {value}",
         "agent.use.switched": "Switched to model {id}: {label} / {model}",
         "agent.provider.unknown": "unknown provider id '{provider_id}', expected one of: {available}",
         "agent.local_requires_config": "local mode requires a config with provider credentials",
@@ -114,6 +130,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "cli.help.gateway": "启动 gateway 服务",
         "cli.help.config": "管理位于 ~/.voidbot 的用户级 VoidBot 配置",
         "cli.help.data": "查看使用 SQLite 持久化的会话与消息数据",
+        "cli.help.identity": "管理规范用户与外部身份绑定",
+        "cli.help.identity.bind_owner": "将一个渠道身份绑定到本地主人",
+        "cli.help.identity.list": "输出规范用户与已绑定的外部身份",
+        "cli.help.identity.channel": "渠道名，例如 qq 或 feishu",
+        "cli.help.identity.external_id": "渠道侧发送者 ID，例如 open_id",
         "cli.help.config.sync": "根据示例模板创建或增量更新 ~/.voidbot/config.json",
         "cli.help.config.path": "输出默认用户级配置文件路径",
         "cli.help.config.open": "用系统默认程序打开配置文件",
@@ -171,6 +192,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "config.add_model.provider_item": (
             "  - {id}. {label} [preset={preset}, model={model}]"
         ),
+        "identity.bind_owner.saved": (
+            "已将 {channel}:{external_id} 绑定到主人用户 {user_id}"
+        ),
         "gateway.listening": "VoidBot gateway 正在监听 http://{host}:{port}",
         "ui.title": "终端智能体",
         "ui.session": "会话",
@@ -180,7 +204,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ui.model": "模型={value}",
         "ui.gateway": "gateway={value}",
         "ui.welcome": "Enter 提交，Esc+Enter 换行，Ctrl+L 清屏",
-        "ui.model_help": "/use <id> 切换模型，/models 查看模型列表，/runtime 查看运行环境",
+        "ui.model_help": "/use <id> 切换模型，/models 查看模型列表，/runtime 查看运行环境，/whoami 查看身份",
         "ui.prompt.input": "输入消息",
         "ui.user": "主人",
         "ui.assistant": "小月",
@@ -193,6 +217,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "agent.models.title": "可用模型列表：",
         "agent.models.switch_hint": "使用 `/use <id>` 可切换当前会话的模型。",
         "agent.runtime.title": "当前运行环境：",
+        "agent.identity.title": "当前身份：",
+        "agent.identity.status": "identity_status: {value}",
+        "agent.identity.role": "actor_role: {value}",
+        "agent.identity.user_id": "actor_user_id: {value}",
+        "agent.identity.external_id": "actor_external_id: {value}",
+        "agent.identity.is_owner": "actor_is_owner: {value}",
+        "agent.identity.channel": "channel: {value}",
+        "agent.identity.session": "session_id: {value}",
         "agent.use.switched": "已切换到模型 {id}：{label} / {model}",
         "agent.provider.unknown": "未知模型编号 '{provider_id}'，可选值有：{available}",
         "agent.local_requires_config": "本地模式需要带有模型凭据的配置",

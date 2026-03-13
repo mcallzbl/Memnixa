@@ -191,6 +191,7 @@ def build_example_config() -> dict[str, Any]:
             "Use tools when needed, cite tool results plainly, "
             "and finish once the task is complete."
         ),
+        "jina_api_key": "YOUR_JINA_API_KEY",
         "gateway_host": "127.0.0.1",
         "gateway_port": 8787,
         "gateway_url": "http://127.0.0.1:8787",
@@ -335,6 +336,7 @@ class AppConfig:
     context_safety_margin_tokens: int = 1024
     context_compaction_max_rounds: int = 3
     system_prompt: str | None = None
+    jina_api_key: str = ""
     request_timeout: int = 120
     gateway_host: str = "127.0.0.1"
     gateway_port: int = 8787
@@ -399,6 +401,7 @@ class AppConfig:
             system_prompt=str(data["system_prompt"])
             if data.get("system_prompt")
             else None,
+            jina_api_key=str(data.get("jina_api_key") or ""),
             request_timeout=int(data.get("request_timeout") or 120),
             gateway_host=str(data.get("gateway_host") or "127.0.0.1"),
             gateway_port=int(data.get("gateway_port") or 8787),
@@ -544,6 +547,8 @@ def load_config(
             "VOIDBOT_CONTEXT_COMPACTION_MAX_ROUNDS"
         ),
         "system_prompt": os.getenv("VOIDBOT_SYSTEM_PROMPT"),
+        "jina_api_key": os.getenv("VOIDBOT_JINA_API_KEY")
+        or os.getenv("JINA_API_KEY"),
         "request_timeout": os.getenv("VOIDBOT_REQUEST_TIMEOUT"),
         "gateway_host": os.getenv("VOIDBOT_GATEWAY_HOST"),
         "gateway_port": os.getenv("VOIDBOT_GATEWAY_PORT"),

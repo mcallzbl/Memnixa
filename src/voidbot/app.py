@@ -26,7 +26,11 @@ def build_app(config: AppConfig) -> VoidBotApp:
         config=config,
         providers=ProviderManager(config),
         session=SessionStore(config.storage_path),
-        tools=build_default_tool_registry(config.workspace),
+        tools=build_default_tool_registry(
+            config.workspace,
+            jina_api_key=config.jina_api_key,
+            request_timeout=config.request_timeout,
+        ),
         context_builder=ContextBuilder(config),
     )
     return VoidBotApp(config=config, runtime=runtime)

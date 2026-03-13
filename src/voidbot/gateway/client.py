@@ -36,6 +36,11 @@ class GatewayClient:
             "launch_cwd": inbound.launch_cwd,
             "entrypoint_path": inbound.entrypoint_path,
             "python_executable": inbound.python_executable,
+            "actor_identity_status": inbound.actor_identity_status,
+            "actor_user_id": inbound.actor_user_id,
+            "actor_role": inbound.actor_role,
+            "actor_external_id": inbound.actor_external_id,
+            "actor_is_owner": inbound.actor_is_owner,
         }
         return self._request("POST", "/v1/agent/run", payload)
 

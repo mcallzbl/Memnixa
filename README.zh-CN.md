@@ -17,6 +17,8 @@ VoidBot 是一个 Python 智能体
 - gateway 可同时接收 HTTP、飞书、QQ
 - 使用 SQLite 存储 session、消息和 session 元数据
 - 支持配置多个 provider，并按 session 动态切换模型
+- 支持渠道身份归一，本地 CLI 固定视为主人
+- 已绑定到主人的直聊消息可与本地 `main` 会话共享上下文
 
 ## 安装
 
@@ -117,7 +119,51 @@ voidbot --message "Summarize this repository"
 voidbot gateway
 ```
 
-8. 查看 SQLite 数据
+8. 在渠道对话里查看当前身份
+
+先在飞书或 QQ 里给 VoidBot 发：
+
+```text
+/whoami
+```
+
+它会直接回显当前这条消息解析到的：
+
+- `identity_status`
+- `actor_user_id`
+- `actor_external_id`
+- `actor_is_owner`
+- `session_id`
+
+其中最重要的是 `actor_external_id`，后面绑定主人时会用到。
+
+9. 在本地把这个渠道身份绑定给主人
+
+例如飞书：
+
+```bash
+voidbot identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
+```
+
+例如 QQ：
+
+```bash
+voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
+```
+
+执行后，这个渠道身份就会被系统层认定为主人，不依赖大模型自己推断。
+
+10. 绑定后继续在渠道私聊或本地 CLI 中对话
+
+当前规则是：
+
+- 本地 `cli` 永远视为主人，固定进入 `main`
+- 已绑定到主人的直聊消息也会进入 `main`
+- 未绑定身份或群聊消息不会自动并入 `main`
+
+所以当您把飞书或 QQ 的私聊身份绑定给主人后，本地和该渠道私聊会共享同一段上下文。
+
+11. 查看 SQLite 数据
 
 ```bash
 voidbot data dump
@@ -192,11 +238,36 @@ voidbot data dump --session-id main
 ```text
 /models
 /use 2
+/whoami
 ```
 
 - `/models` 查看所有可用模型
 - `/use <id>` 只切换当前 session
+- `/whoami` 查看当前这条消息对应的身份解析结果
 - 当前选择会写入 SQLite 的 session 元数据
+
+## 身份绑定
+
+如果您希望某个飞书或 QQ 直聊和本地 CLI 共享主人上下文，推荐流程如下：
+
+1. 在该渠道私聊里发送 `/whoami`
+2. 记下返回里的 `actor_external_id`
+3. 在本地执行 `voidbot identity bind-owner --channel <channel> --external-id <id>`
+4. 之后该渠道直聊会被路由到主会话 `main`
+
+可用命令：
+
+```bash
+voidbot identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
+voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
+voidbot identity list
+```
+
+说明：
+
+- `bind-owner` 只能通过本地 CLI 执行，用来把某个外部身份绑定给主人
+- `identity list` 用于查看当前数据库里的规范用户与外部身份绑定
+- 目前更建议绑定私聊身份，不建议先绑定群聊身份
 
 ## 用户目录
 

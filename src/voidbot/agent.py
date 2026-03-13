@@ -229,9 +229,14 @@ class AgentRuntime:
             "python_executable": inbound.python_executable,
             "runtime_mode": execution.runtime_mode,
             "install_mode": execution.install_mode,
+            "actor_identity_status": inbound.actor_identity_status,
+            "actor_user_id": inbound.actor_user_id,
+            "actor_role": inbound.actor_role,
+            "actor_external_id": inbound.actor_external_id,
         }.items():
             if value:
                 metadata[key] = value
+        metadata["actor_is_owner"] = inbound.actor_is_owner
         if inbound.capabilities:
             metadata["channel_capabilities"] = list(inbound.capabilities)
         return metadata
@@ -539,6 +544,23 @@ class AgentRuntime:
                 model_name=provider_description["model"],
             )
 
+        if text == "/whoami":
+            description = self._format_actor_identity(inbound)
+            provider_description = self.providers.describe(session_state.provider_id)
+            self._record_control_command(
+                inbound,
+                command_text=text,
+                reply_text=description,
+                provider_id=provider_description["id"],
+            )
+            return RunTurnResult(
+                reply=description,
+                iterations=0,
+                provider_id=provider_description["id"],
+                provider_label=provider_description["label"],
+                model_name=provider_description["model"],
+            )
+
         if text.startswith("/use "):
             provider_id = text.removeprefix("/use ").strip()
             if not provider_id:
@@ -622,6 +644,35 @@ class AgentRuntime:
                 f"[preset={description['preset']}, model={description['model']}]"
             )
         lines.append(t("agent.models.switch_hint"))
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_actor_identity(inbound: InboundMessageContext) -> str:
+        lines = [t("agent.identity.title")]
+        lines.append(
+            t("agent.identity.status", value=inbound.actor_identity_status or "unknown")
+        )
+        lines.append(t("agent.identity.role", value=inbound.actor_role or "unknown"))
+        lines.append(
+            t(
+                "agent.identity.user_id",
+                value=inbound.actor_user_id or "(unresolved)",
+            )
+        )
+        lines.append(
+            t(
+                "agent.identity.external_id",
+                value=inbound.actor_external_id or "(unknown)",
+            )
+        )
+        lines.append(
+            t(
+                "agent.identity.is_owner",
+                value="true" if inbound.actor_is_owner else "false",
+            )
+        )
+        lines.append(t("agent.identity.channel", value=inbound.channel or "unknown"))
+        lines.append(t("agent.identity.session", value=inbound.session_id))
         return "\n".join(lines)
 
     def _format_runtime(self, inbound: InboundMessageContext) -> str:

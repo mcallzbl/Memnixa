@@ -201,6 +201,34 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertEqual(siliconflow["api_base"], "https://api.siliconflow.cn/v1")
         self.assertEqual(siliconflow["model"], "deepseek-ai/DeepSeek-V3")
 
+    def test_example_config_includes_jina_api_key_placeholder(self) -> None:
+        example = build_example_config()
+
+        self.assertEqual(example["jina_api_key"], "YOUR_JINA_API_KEY")
+
+    def test_load_config_reads_jina_api_key_from_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "default_provider": "1",
+                        "providers": [
+                            {
+                                "id": "1",
+                                "preset": "openai_chatgpt",
+                                "api_key": "test-key",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"JINA_API_KEY": "jina-env-key"}, clear=False):
+                config = load_config(config_path)
+
+        self.assertEqual(config.jina_api_key, "jina-env-key")
+
 
 if __name__ == "__main__":
     unittest.main()

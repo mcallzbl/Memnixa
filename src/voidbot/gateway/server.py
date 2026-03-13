@@ -72,6 +72,15 @@ class GatewayApplication:
             python_executable=str(payload["python_executable"])
             if payload.get("python_executable")
             else None,
+            actor_identity_status=str(payload.get("actor_identity_status") or "unknown"),
+            actor_user_id=str(payload["actor_user_id"])
+            if payload.get("actor_user_id")
+            else None,
+            actor_role=str(payload.get("actor_role") or "unknown"),
+            actor_external_id=str(payload["actor_external_id"])
+            if payload.get("actor_external_id")
+            else None,
+            actor_is_owner=bool(payload.get("actor_is_owner", False)),
         )
         result = self.run_queue.enqueue(
             inbound.session_id,
