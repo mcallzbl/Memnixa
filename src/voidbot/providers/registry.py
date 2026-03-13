@@ -1,0 +1,38 @@
+"""Provider registry."""
+
+from __future__ import annotations
+
+from voidbot.providers.base import ProviderSpec
+
+
+PROVIDERS: dict[str, ProviderSpec] = {
+    "openai_chatgpt": ProviderSpec(
+        name="openai_chatgpt",
+        label="OpenAI ChatGPT",
+        default_base_url="https://api.openai.com/v1",
+        default_model="gpt-4.1-mini",
+    ),
+    "zhipu_coding_plan": ProviderSpec(
+        name="zhipu_coding_plan",
+        label="Zhipu Coding Plan",
+        default_base_url="https://open.bigmodel.cn/api/coding/paas/v4",
+        default_model="glm-4.7",
+    ),
+    "custom_openai_compatible": ProviderSpec(
+        name="custom_openai_compatible",
+        label="Custom OpenAI-Compatible",
+        default_base_url="http://localhost:8000/v1",
+        default_model="default",
+    ),
+}
+
+
+def get_provider_spec(name: str) -> ProviderSpec:
+    """Return a provider preset by name."""
+    try:
+        return PROVIDERS[name]
+    except KeyError as exc:
+        available = ", ".join(sorted(PROVIDERS))
+        raise ValueError(
+            f"unknown provider '{name}', expected one of: {available}"
+        ) from exc
