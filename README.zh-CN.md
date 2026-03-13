@@ -104,6 +104,7 @@ voidbot data dump --session-id main
 - `providers`：模型配置列表
 - `providers[].id`：稳定编号，用于 `/use <id>` 切换
 - `providers[].preset`：provider 预设名
+  可用内置预设包括 `openai_chatgpt`、`zhipu_coding_plan`、`siliconflow`、`custom_openai_compatible`
 - `providers[].api_key`：模型 API Key
 - `providers[].api_base`：可选的兼容接口地址
 - `providers[].model`：模型名
@@ -131,7 +132,8 @@ voidbot data dump --session-id main
   "default_provider": "1",
   "providers": [
     { "id": "1", "preset": "zhipu_coding_plan", "api_key": "...", "model": "glm-4.7" },
-    { "id": "2", "preset": "openai_chatgpt", "api_key": "...", "model": "gpt-4.1-mini" }
+    { "id": "2", "preset": "openai_chatgpt", "api_key": "...", "model": "gpt-4.1-mini" },
+    { "id": "3", "preset": "siliconflow", "api_key": "...", "model": "deepseek-ai/DeepSeek-V3" }
   ]
 }
 ```

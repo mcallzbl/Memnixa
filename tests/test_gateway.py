@@ -12,6 +12,7 @@ from voidbot.config import AppConfig
 from voidbot.gateway.cli import (
     _run_one_turn,
     build_parser,
+    run_config_add_model_command,
     run_config_open_command,
     run_config_path_command,
     run_config_sync_command,
@@ -162,11 +163,26 @@ class GatewayTests(unittest.TestCase):
         sync_args = parser.parse_args(["config", "sync"])
         path_args = parser.parse_args(["config", "path"])
         open_args = parser.parse_args(["config", "open"])
+        add_model_args = parser.parse_args(
+            [
+                "config",
+                "add-model",
+                "--provider",
+                "siliconflow",
+                "--id",
+                "3",
+                "--api-key",
+                "key",
+                "--model",
+                "deepseek-ai/DeepSeek-V3",
+            ]
+        )
         dump_args = parser.parse_args(["data", "dump"])
 
         self.assertEqual(sync_args.config_command, "sync")
         self.assertEqual(path_args.config_command, "path")
         self.assertEqual(open_args.config_command, "open")
+        self.assertEqual(add_model_args.config_command, "add-model")
         self.assertEqual(dump_args.data_command, "dump")
 
     def test_config_sync_command_prints_added_fields(self) -> None:
@@ -198,6 +214,88 @@ class GatewayTests(unittest.TestCase):
             run_config_path_command()
 
         self.assertIn(".voidbot/config.json", buffer.getvalue())
+
+    def test_config_add_model_command_auto_generates_id_for_builtin_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "default_provider": "1",
+                        "providers": [
+                            {
+                                "id": "1",
+                                "preset": "openai_chatgpt",
+                                "api_key": "openai-key",
+                                "model": "gpt-4.1-mini",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            buffer = io.StringIO()
+
+            with patch("sys.stdout", buffer):
+                run_config_add_model_command(
+                    config_path=config_path,
+                    provider="siliconflow",
+                    provider_id=None,
+                    label=None,
+                    api_key="sf-key",
+                    model="deepseek-ai/DeepSeek-V3",
+                    api_base=None,
+                    set_default=True,
+                )
+
+            updated = json.loads(config_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(updated["default_provider"], "deepseek-ai/DeepSeek-V3")
+        self.assertEqual(updated["providers"][-1]["id"], "deepseek-ai/DeepSeek-V3")
+        self.assertEqual(updated["providers"][-1]["preset"], "siliconflow")
+        self.assertEqual(
+            updated["providers"][-1]["api_base"],
+            "https://api.siliconflow.cn/v1",
+        )
+        self.assertEqual(updated["providers"][-1]["label"], "SiliconFlow")
+        self.assertIn("deepseek-ai/DeepSeek-V3", buffer.getvalue())
+
+    def test_config_add_model_command_deduplicates_auto_generated_id(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "default_provider": "deepseek-ai/DeepSeek-V3",
+                        "providers": [
+                            {
+                                "id": "deepseek-ai/DeepSeek-V3",
+                                "preset": "siliconflow",
+                                "api_key": "sf-key-1",
+                                "model": "deepseek-ai/DeepSeek-V3",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            buffer = io.StringIO()
+
+            with patch("sys.stdout", buffer):
+                run_config_add_model_command(
+                    config_path=config_path,
+                    provider="siliconflow",
+                    provider_id=None,
+                    label=None,
+                    api_key="sf-key-2",
+                    model="deepseek-ai/DeepSeek-V3",
+                    api_base=None,
+                    set_default=False,
+                )
+
+            updated = json.loads(config_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(updated["providers"][-1]["id"], "deepseek-ai/DeepSeek-V3-2")
 
     def test_config_open_command_opens_synced_path(self) -> None:
         buffer = io.StringIO()

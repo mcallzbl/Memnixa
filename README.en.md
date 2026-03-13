@@ -104,6 +104,7 @@ Key fields:
 - `providers`: list of configured model endpoints
 - `providers[].id`: stable id used by `/use <id>`
 - `providers[].preset`: provider preset name
+  Built-in presets include `openai_chatgpt`, `zhipu_coding_plan`, `siliconflow`, and `custom_openai_compatible`
 - `providers[].api_key`: provider API key
 - `providers[].api_base`: optional compatible base URL
 - `providers[].model`: model name
@@ -131,7 +132,8 @@ Each provider has a unique id, for example:
   "default_provider": "1",
   "providers": [
     { "id": "1", "preset": "zhipu_coding_plan", "api_key": "...", "model": "glm-4.7" },
-    { "id": "2", "preset": "openai_chatgpt", "api_key": "...", "model": "gpt-4.1-mini" }
+    { "id": "2", "preset": "openai_chatgpt", "api_key": "...", "model": "gpt-4.1-mini" },
+    { "id": "3", "preset": "siliconflow", "api_key": "...", "model": "deepseek-ai/DeepSeek-V3" }
   ]
 }
 ```

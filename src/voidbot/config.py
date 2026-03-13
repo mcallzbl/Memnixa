@@ -149,6 +149,14 @@ def build_example_config() -> dict[str, Any]:
                 "api_key": "YOUR_OPENAI_API_KEY",
                 "model": "gpt-4.1-mini",
             },
+            {
+                "id": "3",
+                "label": "SiliconFlow",
+                "preset": "siliconflow",
+                "api_key": "YOUR_SILICONFLOW_API_KEY",
+                "api_base": "https://api.siliconflow.cn/v1",
+                "model": "deepseek-ai/DeepSeek-V3",
+            },
         ],
         "workspace": ".",
         "database_path": "~/.voidbot/voidbot.db",
@@ -222,6 +230,63 @@ def sync_default_config() -> tuple[Path, bool, list[str]]:
         encoding="utf-8",
     )
     return config_path, created, added_paths
+
+
+def ensure_config_file(config_path: str | Path | None) -> Path:
+    """Return a writable config path, creating a template file when needed."""
+    if config_path is None:
+        path, _, _ = sync_default_config()
+        return path
+
+    path = Path(config_path).expanduser().resolve()
+    if path.exists():
+        return path
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(build_example_config(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def load_config_payload(config_path: str | Path | None) -> tuple[Path, dict[str, Any]]:
+    """Load the raw JSON payload from a config file."""
+    path = ensure_config_file(config_path)
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError("config must be a JSON object")
+    return path, loaded
+
+
+def save_config_payload(path: Path, payload: dict[str, Any]) -> None:
+    """Persist a config payload to disk."""
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def add_provider_config(
+    config_path: str | Path | None,
+    provider: ProviderConfig,
+    *,
+    set_default: bool = False,
+) -> tuple[Path, AppConfig]:
+    """Append one provider config to the config file and reload it."""
+    path, payload = load_config_payload(config_path)
+    providers = _extract_provider_payloads(payload)
+    existing_ids = {str(item.get("id") or "").strip() for item in providers}
+    if provider.id in existing_ids:
+        raise ValueError(f"provider id '{provider.id}' already exists")
+
+    providers.append(_provider_to_mapping(provider))
+    payload["providers"] = providers
+    if set_default or len(providers) == 1:
+        payload["default_provider"] = provider.id
+
+    save_config_payload(path, payload)
+    return path, load_config(path, require_api_key=False)
 
 
 @dataclass(slots=True)
@@ -354,6 +419,34 @@ class AppConfig:
             if provider.id == target_id:
                 return provider
         return providers[0]
+
+
+def _provider_to_mapping(provider: ProviderConfig) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "id": provider.id,
+        "preset": provider.preset,
+        "api_key": provider.api_key,
+    }
+    if provider.label:
+        payload["label"] = provider.label
+    if provider.api_base:
+        payload["api_base"] = provider.api_base
+    if provider.model:
+        payload["model"] = provider.model
+    return payload
+
+
+def _extract_provider_payloads(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_providers = payload.get("providers")
+    if isinstance(raw_providers, list):
+        return [dict(item) for item in raw_providers if isinstance(item, dict)]
+
+    legacy_keys = ("provider", "api_key", "api_base", "model")
+    if not any(payload.get(key) for key in legacy_keys):
+        return []
+
+    config = AppConfig.from_mapping(payload)
+    return [_provider_to_mapping(item) for item in config.list_provider_configs()]
 
 
 def load_config(

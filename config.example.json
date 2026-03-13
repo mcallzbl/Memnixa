@@ -15,6 +15,14 @@
       "preset": "openai_chatgpt",
       "api_key": "YOUR_OPENAI_API_KEY",
       "model": "gpt-4.1-mini"
+    },
+    {
+      "id": "3",
+      "label": "SiliconFlow",
+      "preset": "siliconflow",
+      "api_key": "YOUR_SILICONFLOW_API_KEY",
+      "api_base": "https://api.siliconflow.cn/v1",
+      "model": "deepseek-ai/DeepSeek-V3"
     }
   ],
   "workspace": ".",

@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from voidbot.config import (
+    build_example_config,
     get_default_config_path,
     get_default_database_path,
     load_config,
@@ -189,6 +190,16 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertEqual(merged["providers"][0]["id"], "9")
         self.assertTrue(merged["channels"]["feishu"]["enabled"])
         self.assertTrue(merged["custom_field"]["keep_me"])
+
+    def test_example_config_includes_siliconflow_provider(self) -> None:
+        example = build_example_config()
+        providers = example["providers"]
+        siliconflow = next(
+            provider for provider in providers if provider["preset"] == "siliconflow"
+        )
+
+        self.assertEqual(siliconflow["api_base"], "https://api.siliconflow.cn/v1")
+        self.assertEqual(siliconflow["model"], "deepseek-ai/DeepSeek-V3")
 
 
 if __name__ == "__main__":

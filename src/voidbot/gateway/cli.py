@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,9 @@ from voidbot.app import build_app
 from voidbot.channels.manager import ChannelManager
 from voidbot.config import (
     AppConfig,
+    ProviderConfig,
+    add_provider_config,
+    ensure_config_file,
     get_default_config_path,
     get_voidbot_home,
     load_config,
@@ -23,6 +27,7 @@ from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.server import GatewayApplication, run_gateway_server
 from voidbot.gateway.ui import render_single_turn, run_terminal_loop
 from voidbot.i18n import t
+from voidbot.providers.registry import get_provider_spec, list_provider_specs
 from voidbot.runtime_env import (
     resolve_entrypoint_path,
     resolve_launch_cwd,
@@ -86,6 +91,45 @@ def build_parser() -> argparse.ArgumentParser:
         "open",
         help=t("cli.help.config.open"),
     )
+    add_model_parser = config_subparsers.add_parser(
+        "add-model",
+        help=t("cli.help.config.add_model"),
+    )
+    add_model_parser.add_argument(
+        "--config",
+        type=Path,
+        help=_config_help_text(),
+    )
+    add_model_parser.add_argument(
+        "--provider",
+        help=t("cli.help.config.add_model.provider"),
+    )
+    add_model_parser.add_argument(
+        "--id",
+        dest="provider_id",
+        help=t("cli.help.config.add_model.id"),
+    )
+    add_model_parser.add_argument(
+        "--label",
+        help=t("cli.help.config.add_model.label"),
+    )
+    add_model_parser.add_argument(
+        "--api-key",
+        help=t("cli.help.config.add_model.api_key"),
+    )
+    add_model_parser.add_argument(
+        "--model",
+        help=t("cli.help.config.add_model.model"),
+    )
+    add_model_parser.add_argument(
+        "--api-base",
+        help=t("cli.help.config.add_model.api_base"),
+    )
+    add_model_parser.add_argument(
+        "--set-default",
+        action="store_true",
+        help=t("cli.help.config.add_model.set_default"),
+    )
 
     data_parser = subparsers.add_parser(
         "data",
@@ -147,6 +191,18 @@ def main() -> None:
             return
         if args.config_command == "open":
             run_config_open_command()
+            return
+        if args.config_command == "add-model":
+            run_config_add_model_command(
+                config_path=args.config,
+                provider=args.provider,
+                provider_id=args.provider_id,
+                label=args.label,
+                api_key=args.api_key,
+                model=args.model,
+                api_base=args.api_base,
+                set_default=args.set_default,
+            )
             return
     if args.command == "data" and args.data_command == "dump":
         run_data_dump_command(
@@ -276,6 +332,97 @@ def run_config_open_command() -> None:
     print(t("config.opened", path=config_path))
 
 
+def run_config_add_model_command(
+    *,
+    config_path: Path | None,
+    provider: str | None,
+    provider_id: str | None,
+    label: str | None,
+    api_key: str | None,
+    model: str | None,
+    api_base: str | None,
+    set_default: bool,
+) -> None:
+    """Add one provider profile into the config file."""
+    target_path = ensure_config_file(config_path)
+    current_config = load_config(target_path, require_api_key=False)
+    resolved_provider = provider or _prompt_provider_preset()
+    spec = get_provider_spec(resolved_provider)
+    resolved_api_key = api_key or _prompt_text(
+        t("config.add_model.prompt.api_key"),
+        secret=True,
+    )
+    resolved_model = model or _prompt_text(
+        t("config.add_model.prompt.model"),
+        default=spec.default_model,
+    )
+    existing_ids = {profile.id for profile in current_config.list_provider_configs()}
+    suggested_id = _build_unique_provider_id(resolved_model, existing_ids)
+    if spec.name == "custom_openai_compatible":
+        resolved_id = provider_id or _prompt_text(
+            t("config.add_model.prompt.id"),
+            default=suggested_id,
+        )
+        resolved_label = label or _prompt_text(
+            t("config.add_model.prompt.label"),
+            default=resolved_id,
+        )
+        resolved_api_base = api_base or _prompt_text(
+            t("config.add_model.prompt.api_base"),
+        )
+    else:
+        resolved_id = provider_id or suggested_id
+        resolved_label = label or spec.label
+        resolved_api_base = api_base or spec.default_base_url
+    resolved_set_default = set_default or _prompt_yes_no(
+        t("config.add_model.prompt.set_default"),
+        default=False,
+    )
+
+    saved_path, updated_config = add_provider_config(
+        target_path,
+        ProviderConfig(
+            id=resolved_id,
+            preset=spec.name,
+            api_key=resolved_api_key,
+            api_base=resolved_api_base,
+            model=resolved_model,
+            label=resolved_label,
+        ),
+        set_default=resolved_set_default,
+    )
+
+    print(t("config.add_model.saved", path=saved_path))
+    print(
+        t(
+            "config.add_model.summary",
+            id=resolved_id,
+            label=resolved_label,
+            preset=spec.name,
+            model=resolved_model,
+        )
+    )
+    default_profile = updated_config.get_provider_config()
+    print(
+        t(
+            "config.add_model.default",
+            id=default_profile.id,
+            label=default_profile.label or default_profile.preset,
+        )
+    )
+    print(t("config.add_model.providers"))
+    for profile in updated_config.list_provider_configs():
+        print(
+            t(
+                "config.add_model.provider_item",
+                id=profile.id,
+                label=profile.label or profile.preset,
+                preset=profile.preset,
+                model=profile.model or "(default)",
+            )
+        )
+
+
 def run_data_dump_command(
     *,
     config_path: Path | None,
@@ -298,6 +445,87 @@ def _open_path(path: Path) -> None:
         subprocess.Popen(["/usr/bin/open", str(path)])
         return
     subprocess.Popen(["/usr/bin/xdg-open", str(path)])
+
+
+def _build_unique_provider_id(model_name: str, existing_ids: set[str]) -> str:
+    candidate = model_name.strip() or "model"
+    if candidate not in existing_ids:
+        return candidate
+    index = 2
+    while f"{candidate}-{index}" in existing_ids:
+        index += 1
+    return f"{candidate}-{index}"
+
+
+def _prompt_provider_preset() -> str:
+    specs = list_provider_specs()
+    print(t("config.add_model.supported"))
+    for index, spec in enumerate(specs, start=1):
+        print(
+            t(
+                "config.add_model.supported_item",
+                index=index,
+                label=spec.label,
+                preset=spec.name,
+                api_base=spec.default_base_url,
+                model=spec.default_model,
+            )
+        )
+    allowed = {spec.name: spec.name for spec in specs}
+    while True:
+        raw = _prompt_text(
+            t("config.add_model.prompt.provider"),
+            default=specs[0].name,
+        )
+        if raw in allowed:
+            return allowed[raw]
+        if raw.isdigit():
+            index = int(raw)
+            if 1 <= index <= len(specs):
+                return specs[index - 1].name
+        print(t("config.add_model.invalid_provider", value=raw))
+
+
+def _prompt_text(
+    label: str,
+    *,
+    default: str | None = None,
+    secret: bool = False,
+) -> str:
+    if not sys.stdin.isatty():
+        if default is not None:
+            return default
+        raise ValueError(t("config.add_model.non_interactive", field=label))
+
+    while True:
+        suffix = f" [{default}]" if default else ""
+        prompt_text = f"{label}{suffix}: "
+        value = (
+            getpass.getpass(prompt_text)
+            if secret
+            else input(prompt_text)
+        ).strip()
+        if value:
+            return value
+        if default is not None:
+            return default
+        print(t("config.add_model.required", field=label))
+
+
+def _prompt_yes_no(label: str, *, default: bool) -> bool:
+    if not sys.stdin.isatty():
+        return default
+
+    hint = "Y/n" if default else "y/N"
+    while True:
+        raw = input(f"{label} [{hint}]: ").strip().lower()
+        if not raw:
+            return default
+        if raw in {"y", "yes"}:
+            return True
+        if raw in {"n", "no"}:
+            return False
+        print(t("config.add_model.invalid_yes_no"))
 
 
 def _run_one_turn(

@@ -19,6 +19,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         ),
         "cli.help.config.path": "Print the default user-level config path",
         "cli.help.config.open": "Open the default config file with the system default application",
+        "cli.help.config.add_model": "Add one provider/model profile into the config file",
+        "cli.help.config.add_model.provider": "Built-in provider preset name",
+        "cli.help.config.add_model.id": "Optional provider id override used by /use <id>",
+        "cli.help.config.add_model.label": "Optional display label override",
+        "cli.help.config.add_model.api_key": "Provider API key",
+        "cli.help.config.add_model.model": "Provider model id",
+        "cli.help.config.add_model.api_base": "Override API base URL",
+        "cli.help.config.add_model.set_default": "Set the newly added provider as default",
         "cli.help.config.path_flag": "Print the target config path after syncing",
         "cli.help.data.dump": "Print stored sessions and messages from the SQLite database",
         "cli.help.data.session_id": "Optional session id filter",
@@ -36,6 +44,35 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "config.sync.no_changes": "No missing fields were added.",
         "config.sync.home": "VoidBot home: {path}",
         "config.opened": "Opened {path}",
+        "config.add_model.supported": "Supported provider presets:",
+        "config.add_model.supported_item": (
+            "  {index}. {label} ({preset}) "
+            "[api_base={api_base}, model={model}]"
+        ),
+        "config.add_model.prompt.provider": "Choose provider preset",
+        "config.add_model.prompt.id": "Provider id",
+        "config.add_model.prompt.label": "Display label",
+        "config.add_model.prompt.api_key": "API key",
+        "config.add_model.prompt.model": "Model id",
+        "config.add_model.prompt.api_base": "API base URL",
+        "config.add_model.prompt.set_default": "Set this provider as default?",
+        "config.add_model.invalid_provider": "Unknown provider preset: {value}",
+        "config.add_model.invalid_yes_no": "Please answer yes or no.",
+        "config.add_model.required": "{field} is required.",
+        "config.add_model.non_interactive": (
+            "missing required interactive field: {field}. "
+            "Pass it explicitly with command flags."
+        ),
+        "config.add_model.saved": "Saved provider config to {path}",
+        "config.add_model.summary": (
+            "Added provider {id}: {label} "
+            "[preset={preset}, model={model}]"
+        ),
+        "config.add_model.default": "Current default provider: {id} / {label}",
+        "config.add_model.providers": "Configured providers:",
+        "config.add_model.provider_item": (
+            "  - {id}. {label} [preset={preset}, model={model}]"
+        ),
         "gateway.listening": "VoidBot gateway listening on http://{host}:{port}",
         "ui.title": "terminal agent",
         "ui.session": "Session",
@@ -80,6 +117,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "cli.help.config.sync": "根据示例模板创建或增量更新 ~/.voidbot/config.json",
         "cli.help.config.path": "输出默认用户级配置文件路径",
         "cli.help.config.open": "用系统默认程序打开配置文件",
+        "cli.help.config.add_model": "向配置文件中新增一个 provider/model 配置",
+        "cli.help.config.add_model.provider": "内置 provider 预设名",
+        "cli.help.config.add_model.id": "可选，覆盖自动生成的 provider id（用于 /use <id>）",
+        "cli.help.config.add_model.label": "可选，覆盖默认显示名称",
+        "cli.help.config.add_model.api_key": "Provider API Key",
+        "cli.help.config.add_model.model": "模型 ID",
+        "cli.help.config.add_model.api_base": "覆盖 API 基础地址",
+        "cli.help.config.add_model.set_default": "将新加的 provider 设为默认值",
         "cli.help.config.path_flag": "同步后额外输出目标配置路径",
         "cli.help.data.dump": "输出 SQLite 数据库中的会话与消息",
         "cli.help.data.session_id": "可选的 session_id 过滤条件",
@@ -97,6 +142,35 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "config.sync.no_changes": "没有新增任何缺失字段。",
         "config.sync.home": "VoidBot 主目录：{path}",
         "config.opened": "已打开 {path}",
+        "config.add_model.supported": "系统支持的 provider 预设：",
+        "config.add_model.supported_item": (
+            "  {index}. {label} ({preset}) "
+            "[api_base={api_base}, model={model}]"
+        ),
+        "config.add_model.prompt.provider": "选择 provider 预设",
+        "config.add_model.prompt.id": "Provider 编号",
+        "config.add_model.prompt.label": "显示名称",
+        "config.add_model.prompt.api_key": "API Key",
+        "config.add_model.prompt.model": "模型 ID",
+        "config.add_model.prompt.api_base": "API 基础地址",
+        "config.add_model.prompt.set_default": "是否将该 provider 设为默认值？",
+        "config.add_model.invalid_provider": "未知 provider 预设：{value}",
+        "config.add_model.invalid_yes_no": "请输入 yes/no。",
+        "config.add_model.required": "{field} 不能为空。",
+        "config.add_model.non_interactive": (
+            "缺少必填交互字段：{field}。"
+            "请通过命令参数显式传入。"
+        ),
+        "config.add_model.saved": "已将 provider 配置写入 {path}",
+        "config.add_model.summary": (
+            "已新增 provider {id}：{label} "
+            "[preset={preset}, model={model}]"
+        ),
+        "config.add_model.default": "当前默认 provider：{id} / {label}",
+        "config.add_model.providers": "当前 provider 列表：",
+        "config.add_model.provider_item": (
+            "  - {id}. {label} [preset={preset}, model={model}]"
+        ),
         "gateway.listening": "VoidBot gateway 正在监听 http://{host}:{port}",
         "ui.title": "终端智能体",
         "ui.session": "会话",

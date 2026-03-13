@@ -18,6 +18,12 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_base_url="https://open.bigmodel.cn/api/coding/paas/v4",
         default_model="glm-4.7",
     ),
+    "siliconflow": ProviderSpec(
+        name="siliconflow",
+        label="SiliconFlow",
+        default_base_url="https://api.siliconflow.cn/v1",
+        default_model="deepseek-ai/DeepSeek-V3",
+    ),
     "custom_openai_compatible": ProviderSpec(
         name="custom_openai_compatible",
         label="Custom OpenAI-Compatible",
@@ -25,6 +31,11 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="default",
     ),
 }
+
+
+def list_provider_specs() -> list[ProviderSpec]:
+    """Return all built-in provider presets."""
+    return list(PROVIDERS.values())
 
 
 def get_provider_spec(name: str) -> ProviderSpec:
