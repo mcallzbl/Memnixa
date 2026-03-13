@@ -10,6 +10,7 @@ from voidbot.config import AppConfig, load_config
 from voidbot.gateway.client import GatewayClient
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.gateway.server import GatewayApplication, run_gateway_server
+from voidbot.gateway.ui import render_single_turn, run_terminal_loop
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,28 +93,26 @@ def run_agent_command(
             config=local_config,
             gateway_url=resolved_gateway_url,
         )
-        _print_turn_result(result)
+        render_single_turn(
+            via=effective_via,
+            config=local_config,
+            gateway_url=resolved_gateway_url,
+            user_message=first_message,
+            result=result,
+        )
         return
 
-    _print_mode_banner(via=effective_via, config=local_config, gateway_url=resolved_gateway_url)
-    print("Type 'exit' or 'quit' to leave.")
-    while True:
-        try:
-            user_message = input("You> ").strip()
-        except EOFError:
-            print()
-            break
-        if not user_message:
-            continue
-        if user_message.lower() in {"exit", "quit"}:
-            break
-        result = _run_one_turn(
+    run_terminal_loop(
+        via=effective_via,
+        config=local_config,
+        gateway_url=resolved_gateway_url,
+        execute=lambda user_message: _run_one_turn(
             message=user_message,
             via=effective_via,
             config=local_config,
             gateway_url=resolved_gateway_url,
-        )
-        _print_turn_result(result)
+        ),
+    )
 
 
 def run_gateway_command(
@@ -228,34 +227,3 @@ def _resolve_gateway_url(
         return f"http://{host}:{port}"
     return None
 
-
-def _print_mode_banner(
-    *,
-    via: str,
-    config: AppConfig | None,
-    gateway_url: str | None,
-) -> None:
-    if via == "local":
-        if config is None:
-            raise ValueError("local mode requires config")
-        print(f"VoidBot agent (local). Provider={config.provider} Workspace={config.workspace}")
-        return
-    if via == "gateway":
-        print(f"VoidBot agent (gateway). Target={gateway_url}")
-        return
-    fallback = "enabled" if config is not None else "disabled"
-    print(f"VoidBot agent (auto). Gateway={gateway_url} Local fallback={fallback}")
-
-
-def _print_turn_result(result: dict) -> None:
-    print(
-        f"[run] mode={result.get('mode')} session={result.get('session_id')} "
-        f"run_id={result.get('run_id')} message_id={result.get('message_id')}"
-    )
-    meta = result.get("meta") or {}
-    if meta.get("fallback") == "local":
-        print(f"[gateway] fallback to local: {meta.get('gateway_error')}")
-    for event in result.get("tool_events") or []:
-        print(f"[tool] {event['tool_name']}({event['arguments']})")
-        print(event["result"])
-    print(f"VoidBot> {result.get('reply')}")
