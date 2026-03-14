@@ -1,10 +1,10 @@
-# VoidBot English Docs
+# Memnixa English Docs
 
 [Back to Index](README.md) | [中文文档](README.zh-CN.md) | [Architecture](docs/architecture.en.md)
 
 ## Overview
 
-VoidBot is a Python agent runtime built around three ideas:
+Memnixa is a Python agent runtime built around three ideas:
 
 - Borrow the lightweight execution loop and persistence style from `nanobot`
 - Borrow the provider compatibility and gateway/runtime separation from `openclaw`
@@ -32,7 +32,7 @@ uv tool install --editable .
 After installation:
 
 ```bash
-voidbot --help
+memnixa --help
 ```
 
 You can also use the `Makefile` shortcuts:
@@ -46,17 +46,17 @@ make run
 
 ## Quick Start
 
-1. Sync the default config into `~/.voidbot/config.json`
+1. Sync the default config into `~/.memnixa/config.json`
 
 ```bash
-voidbot config sync
+memnixa config sync
 ```
 
 2. Check or open the config file
 
 ```bash
-voidbot config path
-voidbot config open
+memnixa config path
+memnixa config open
 ```
 
 3. Add a model after installation
@@ -66,7 +66,7 @@ The easiest path is to append one provider profile with the built-in command ins
 For OpenAI:
 
 ```bash
-voidbot config add-model \
+memnixa config add-model \
   --provider openai_chatgpt \
   --api-key YOUR_OPENAI_API_KEY \
   --model gpt-4.1-mini \
@@ -78,7 +78,7 @@ voidbot config add-model \
 For Zhipu Coding Plan:
 
 ```bash
-voidbot config add-model \
+memnixa config add-model \
   --provider zhipu_coding_plan \
   --api-key YOUR_ZHIPU_API_KEY \
   --model glm-4.7 \
@@ -90,7 +90,7 @@ voidbot config add-model \
 For a custom OpenAI-compatible endpoint:
 
 ```bash
-voidbot config add-model \
+memnixa config add-model \
   --provider custom_openai_compatible \
   --api-key YOUR_API_KEY \
   --api-base http://localhost:8000/v1 \
@@ -100,31 +100,31 @@ voidbot config add-model \
   --set-default
 ```
 
-After this, the config is written into `~/.voidbot/config.json` or the current project's `config.json`, and VoidBot can connect to that model directly.
+After this, the config is written into `~/.memnixa/config.json` or the current project's `config.json`, and Memnixa can connect to that model directly.
 
 4. Optionally adjust the config manually for advanced fields
 
 5. Start the CLI
 
 ```bash
-voidbot
+memnixa
 ```
 
 6. Run one message
 
 ```bash
-voidbot --message "Summarize this repository"
+memnixa --message "Summarize this repository"
 ```
 
 7. Start the gateway
 
 ```bash
-voidbot gateway
+memnixa gateway
 ```
 
 8. Inspect the current identity inside a channel conversation
 
-First, send this to VoidBot from Feishu or QQ:
+First, send this to Memnixa from Feishu or QQ:
 
 ```text
 /whoami
@@ -145,13 +145,13 @@ The most important field here is `actor_external_id`, because you will use it fo
 For Feishu:
 
 ```bash
-voidbot identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
+memnixa identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
 ```
 
 For QQ:
 
 ```bash
-voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
+memnixa identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
 ```
 
 After this, the system layer treats that external identity as the owner. The model does not decide this on its own.
@@ -169,9 +169,9 @@ So once you bind a Feishu or QQ direct-message identity to the owner, the local 
 11. Inspect SQLite data
 
 ```bash
-voidbot data dump
-voidbot data dump --session-id main
-voidbot data export-memory
+memnixa data dump
+memnixa data dump --session-id main
+memnixa data export-memory
 ```
 
 Common `make` targets:
@@ -257,7 +257,7 @@ Inside a conversation:
 
 ## Long-Term Memory
 
-VoidBot now supports a first-pass long-term memory layer on top of the existing
+Memnixa now supports a first-pass long-term memory layer on top of the existing
 session history and compaction summary.
 
 Design:
@@ -269,9 +269,9 @@ Design:
 
 When memory is enabled:
 
-- VoidBot injects recalled durable memory as an extra system message before the active turn
+- Memnixa injects recalled durable memory as an extra system message before the active turn
 - The model can actively call `memory_search` and `memory_get`
-- After a turn finishes, VoidBot calls the configured memory extraction provider to propose durable facts, then validates and stores them
+- After a turn finishes, Memnixa calls the configured memory extraction provider to propose durable facts, then validates and stores them
 
 ### Config
 
@@ -338,7 +338,7 @@ When memory is enabled, the runtime registers:
 You can export all stored long-term memory items through either interface:
 
 ```bash
-voidbot data export-memory
+memnixa data export-memory
 ```
 
 Or through the gateway:
@@ -363,11 +363,11 @@ The extractor is expected to produce durable facts such as:
 
 Sensitive data such as API keys, passwords, cookies, and tokens are filtered and should not be stored as memory items.
 
-The `self_model` type is stored under the fixed scope `self:voidbot`. Use it for the agent's stable identity, role, capability boundaries, and long-lived behavior contract. It applies across users, sessions, and workspaces.
+The `self_model` type is stored under the fixed scope `self:memnixa`. Use it for the agent's stable identity, role, capability boundaries, and long-lived behavior contract. It applies across users, sessions, and workspaces.
 
 ## Skills
 
-VoidBot now supports a first-pass OpenClaw-style local skills system.
+Memnixa now supports a first-pass OpenClaw-style local skills system.
 
 Design:
 
@@ -381,7 +381,7 @@ Currently supported discovery roots, from highest to lowest precedence:
 - `<workspace>/skills`
 - `<workspace>/.agents/skills`
 - `~/.agents/skills`
-- `~/.voidbot/skills`
+- `~/.memnixa/skills`
 
 Each skill directory should contain at least one `SKILL.md`. AgentSkills-style frontmatter is recommended:
 
@@ -407,15 +407,15 @@ If you want one Feishu or QQ direct-message conversation to share the owner's co
 
 1. Send `/whoami` in that direct-message conversation
 2. Copy the returned `actor_external_id`
-3. Run `voidbot identity bind-owner --channel <channel> --external-id <id>` locally
+3. Run `memnixa identity bind-owner --channel <channel> --external-id <id>` locally
 4. Later direct messages from that bound identity are routed into the owner `main` session
 
 Available commands:
 
 ```bash
-voidbot identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
-voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
-voidbot identity list
+memnixa identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
+memnixa identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
+memnixa identity list
 ```
 
 Notes:
@@ -426,22 +426,22 @@ Notes:
 
 ## User Home
 
-The default user-level data directory is `~/.voidbot`:
+The default user-level data directory is `~/.memnixa`:
 
-- `~/.voidbot/config.json`
-- `~/.voidbot/voidbot.db`
-- `~/.voidbot/cli_history`
+- `~/.memnixa/config.json`
+- `~/.memnixa/memnixa.db`
+- `~/.memnixa/cli_history`
 
 Without `--config`, config lookup order is:
 
 1. `./config.json`
-2. `~/.voidbot/config.json`
+2. `~/.memnixa/config.json`
 
 ## Notes
 
 - The model layer currently focuses on OpenAI-compatible APIs first
 - Built-in tools are `list_dir`, `read_file`, `write_file`, and `run_command`
-- When session history approaches the context budget, VoidBot compacts older turns into a summary and keeps the recent active tail
-- If the provider returns a direct context overflow error, VoidBot tries to compact and retry automatically
-- `voidbot` starts the interactive CLI by default
-- `voidbot gateway` starts HTTP and any enabled channel listeners
+- When session history approaches the context budget, Memnixa compacts older turns into a summary and keeps the recent active tail
+- If the provider returns a direct context overflow error, Memnixa tries to compact and retry automatically
+- `memnixa` starts the interactive CLI by default
+- `memnixa gateway` starts HTTP and any enabled channel listeners

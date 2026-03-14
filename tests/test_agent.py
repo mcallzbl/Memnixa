@@ -6,16 +6,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voidbot.agent import AgentRuntime
-from voidbot.config import AppConfig, MemoryConfig, ProviderConfig
-from voidbot.context import ContextBuilder
-from voidbot.context_window import estimate_prompt_tokens
-from voidbot.gateway.messages import InboundMessageContext
-from voidbot.models import LLMResponse, ToolCall
-from voidbot.memory import SELF_MEMORY_SCOPE
-from voidbot.runtime_env import RuntimeExecutionInfo
-from voidbot.session import SessionStore
-from voidbot.tools import build_default_tool_registry
+from memnixa.agent import AgentRuntime
+from memnixa.config import AppConfig, MemoryConfig, ProviderConfig
+from memnixa.context import ContextBuilder
+from memnixa.context_window import estimate_prompt_tokens
+from memnixa.gateway.messages import InboundMessageContext
+from memnixa.models import LLMResponse, ToolCall
+from memnixa.memory import SELF_MEMORY_SCOPE
+from memnixa.runtime_env import RuntimeExecutionInfo
+from memnixa.session import SessionStore
+from memnixa.tools import build_default_tool_registry
 
 
 class FakeProvider:
@@ -192,7 +192,7 @@ class AgentRuntimeTests(unittest.TestCase):
         config = AppConfig(
             api_key="test-key",
             workspace=workspace,
-            database_path=workspace / ".voidbot/voidbot.db",
+            database_path=workspace / ".memnixa/memnixa.db",
             default_provider="1",
             max_iterations=4,
         )
@@ -214,7 +214,7 @@ class AgentRuntimeTests(unittest.TestCase):
         config = AppConfig(
             api_key="test-key",
             workspace=workspace,
-            database_path=workspace / ".voidbot/voidbot.db",
+            database_path=workspace / ".memnixa/memnixa.db",
             default_provider="1",
             max_iterations=4,
             memory=MemoryConfig(
@@ -248,7 +248,7 @@ class AgentRuntimeTests(unittest.TestCase):
         config = AppConfig(
             api_key="test-key",
             workspace=workspace,
-            database_path=workspace / ".voidbot/voidbot.db",
+            database_path=workspace / ".memnixa/memnixa.db",
             default_provider="1",
             max_iterations=4,
             history_limit=8,
@@ -301,19 +301,19 @@ class AgentRuntimeTests(unittest.TestCase):
                 source_mode="cli_local",
                 channel="cli",
                 launch_cwd="/tmp/launch-here",
-                entrypoint_path="/usr/local/bin/voidbot",
+                entrypoint_path="/usr/local/bin/memnixa",
                 python_executable="/usr/bin/python3.12",
                 capabilities=("slash_commands", "model_switch"),
             )
 
             with patch(
-                "voidbot.context.detect_runtime_execution",
+                "memnixa.context.detect_runtime_execution",
                 return_value=RuntimeExecutionInfo(
                     runtime_mode="development",
                     install_mode="source_tree",
-                    package_root="/tmp/workspace/src/voidbot",
+                    package_root="/tmp/workspace/src/memnixa",
                     project_root="/tmp/workspace",
-                    dist_info_path="/tmp/workspace/.venv/lib/python3.13/site-packages/voidbot-0.1.0.dist-info",
+                    dist_info_path="/tmp/workspace/.venv/lib/python3.13/site-packages/memnixa-0.1.0.dist-info",
                 ),
             ):
                 runtime.run_turn(inbound)
@@ -323,7 +323,7 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("Host:", system_prompt)
         self.assertIn("Python:", system_prompt)
         self.assertIn("Python Executable: /usr/bin/python3.12", system_prompt)
-        self.assertIn("Entrypoint: /usr/local/bin/voidbot", system_prompt)
+        self.assertIn("Entrypoint: /usr/local/bin/memnixa", system_prompt)
         self.assertIn("Runtime Mode: development", system_prompt)
         self.assertIn("Install Mode: source_tree", system_prompt)
         self.assertIn("Launch CWD: /tmp/launch-here", system_prompt)
@@ -352,19 +352,19 @@ class AgentRuntimeTests(unittest.TestCase):
                 source_mode="channel",
                 channel="feishu",
                 launch_cwd="/tmp/from-cli",
-                entrypoint_path="/usr/bin/voidbot",
+                entrypoint_path="/usr/bin/memnixa",
                 python_executable="/usr/bin/python3",
                 capabilities=("reply_status",),
             )
 
             with patch(
-                "voidbot.agent.detect_runtime_execution",
+                "memnixa.agent.detect_runtime_execution",
                 return_value=RuntimeExecutionInfo(
                     runtime_mode="installed",
                     install_mode="editable",
-                    package_root="/tmp/workspace/src/voidbot",
+                    package_root="/tmp/workspace/src/memnixa",
                     project_root="/tmp/workspace",
-                    dist_info_path="/tmp/tools/voidbot-0.1.0.dist-info",
+                    dist_info_path="/tmp/tools/memnixa-0.1.0.dist-info",
                 ),
             ):
                 runtime.run_turn(inbound)
@@ -374,7 +374,7 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(state.metadata["source_mode"], "channel")
         self.assertEqual(state.metadata["channel"], "feishu")
         self.assertEqual(state.metadata["launch_cwd"], "/tmp/from-cli")
-        self.assertEqual(state.metadata["entrypoint_path"], "/usr/bin/voidbot")
+        self.assertEqual(state.metadata["entrypoint_path"], "/usr/bin/memnixa")
         self.assertEqual(state.metadata["python_executable"], "/usr/bin/python3")
         self.assertEqual(state.metadata["runtime_mode"], "installed")
         self.assertEqual(state.metadata["install_mode"], "editable")
@@ -429,7 +429,7 @@ class AgentRuntimeTests(unittest.TestCase):
                 scope_type=SELF_MEMORY_SCOPE[0],
                 scope_id=SELF_MEMORY_SCOPE[1],
                 memory_type="self_model",
-                content="VoidBot serves as the owner's coding assistant and should be explicit about its capability boundaries.",
+                content="Memnixa serves as the owner's coding assistant and should be explicit about its capability boundaries.",
                 conflict_key="self_model.core_identity",
                 confidence=0.98,
             )
@@ -447,7 +447,7 @@ class AgentRuntimeTests(unittest.TestCase):
             runtime.run_turn(inbound)
 
         injected_memory = providers.last_messages[1]["content"]
-        self.assertIn("VoidBot serves as the owner's coding assistant", injected_memory)
+        self.assertIn("Memnixa serves as the owner's coding assistant", injected_memory)
 
     def test_skill_prompt_and_tools_are_available_when_workspace_skills_exist(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -544,7 +544,7 @@ class AgentRuntimeTests(unittest.TestCase):
                             "scope_type": SELF_MEMORY_SCOPE[0],
                             "scope_id": SELF_MEMORY_SCOPE[1],
                             "memory_type": "self_model",
-                            "content": "VoidBot should describe itself as a coding assistant that uses tools explicitly and admits uncertainty.",
+                            "content": "Memnixa should describe itself as a coding assistant that uses tools explicitly and admits uncertainty.",
                             "conflict_key": "self_model.behavior_contract",
                             "confidence": 0.96,
                         }
@@ -862,7 +862,7 @@ class AgentRuntimeTests(unittest.TestCase):
                 body_for_agent="/models",
             )
 
-            with patch.dict("os.environ", {"VOIDBOT_LANG": "zh-CN"}, clear=False):
+            with patch.dict("os.environ", {"MEMNIXA_LANG": "zh-CN"}, clear=False):
                 result = runtime.run_turn(inbound)
 
         self.assertIn("可用模型列表", result.reply)
@@ -877,18 +877,18 @@ class AgentRuntimeTests(unittest.TestCase):
                 source_mode="cli_local",
                 channel="cli",
                 launch_cwd="/tmp/launch-here",
-                entrypoint_path="/usr/local/bin/voidbot",
+                entrypoint_path="/usr/local/bin/memnixa",
                 python_executable="/usr/bin/python3.12",
             )
 
             with patch(
-                "voidbot.agent.detect_runtime_execution",
+                "memnixa.agent.detect_runtime_execution",
                 return_value=RuntimeExecutionInfo(
                     runtime_mode="installed",
                     install_mode="editable",
-                    package_root="/tmp/workspace/src/voidbot",
+                    package_root="/tmp/workspace/src/memnixa",
                     project_root="/tmp/workspace",
-                    dist_info_path="/tmp/tools/voidbot-0.1.0.dist-info",
+                    dist_info_path="/tmp/tools/memnixa-0.1.0.dist-info",
                 ),
             ):
                 result = runtime.run_turn(inbound)
@@ -897,7 +897,7 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("runtime_mode: installed", result.reply)
         self.assertIn("install_mode: editable", result.reply)
         self.assertIn("source_mode: cli_local", result.reply)
-        self.assertIn("entrypoint_path: /usr/local/bin/voidbot", result.reply)
+        self.assertIn("entrypoint_path: /usr/local/bin/memnixa", result.reply)
 
     def test_whoami_command_reports_current_identity(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

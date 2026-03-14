@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-from voidbot.channels.base import BaseChannel, InboundChannelMessage
-from voidbot.channels.feishu import FeishuChannel
-from voidbot.channels.manager import ChannelManager
-from voidbot.config import AppConfig
-from voidbot.models import RunTurnResult
-from voidbot.session import SessionStore
+from memnixa.channels.base import BaseChannel, InboundChannelMessage
+from memnixa.channels.feishu import FeishuChannel
+from memnixa.channels.manager import ChannelManager
+from memnixa.config import AppConfig
+from memnixa.models import RunTurnResult
+from memnixa.session import SessionStore
 
 
 @dataclass
@@ -88,7 +88,7 @@ class ChannelManagerTests(unittest.TestCase):
                         }
                     ],
                     "workspace": temp_dir,
-                    "database_path": str(Path(temp_dir) / ".voidbot/voidbot.db"),
+                    "database_path": str(Path(temp_dir) / ".memnixa/memnixa.db"),
                     "channels": {
                         "feishu": {
                             "enabled": True,
@@ -146,7 +146,7 @@ class ChannelManagerTests(unittest.TestCase):
                         }
                     ],
                     "workspace": temp_dir,
-                    "database_path": str(Path(temp_dir) / ".voidbot/voidbot.db"),
+                    "database_path": str(Path(temp_dir) / ".memnixa/memnixa.db"),
                     "channels": {
                         "feishu": {
                             "enabled": True,
@@ -181,7 +181,7 @@ class ChannelManagerTests(unittest.TestCase):
                         }
                     ],
                     "workspace": temp_dir,
-                    "database_path": str(Path(temp_dir) / ".voidbot/voidbot.db"),
+                    "database_path": str(Path(temp_dir) / ".memnixa/memnixa.db"),
                     "channels": {
                         "feishu": {
                             "enabled": True,

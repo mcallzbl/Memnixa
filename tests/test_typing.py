@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from voidbot.channels.typing import create_reply_indicator_callbacks
+from memnixa.channels.typing import create_reply_indicator_callbacks
 
 
 class ReplyIndicatorCallbacksTests(unittest.IsolatedAsyncioTestCase):

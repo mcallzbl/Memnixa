@@ -4,7 +4,7 @@ import threading
 import time
 import unittest
 
-from voidbot.gateway.run_queue import InMemoryRunQueue
+from memnixa.gateway.run_queue import InMemoryRunQueue
 
 
 class InMemoryRunQueueTests(unittest.TestCase):

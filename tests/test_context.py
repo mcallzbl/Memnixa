@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from voidbot.config import AppConfig
-from voidbot.context import CORE_SAFETY_RULES, ContextBuilder
-from voidbot.gateway.messages import InboundMessageContext
+from memnixa.config import AppConfig
+from memnixa.context import CORE_SAFETY_RULES, ContextBuilder
+from memnixa.gateway.messages import InboundMessageContext
 
 
 class ContextBuilderTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class ContextBuilderTests(unittest.TestCase):
     ) -> ContextBuilder:
         config = AppConfig(
             workspace=workspace,
-            database_path=workspace / ".voidbot/voidbot.db",
+            database_path=workspace / ".memnixa/memnixa.db",
             system_prompt=system_prompt,
         )
         return ContextBuilder(config)
@@ -38,7 +38,7 @@ class ContextBuilderTests(unittest.TestCase):
             )
 
         self.assertTrue(prompt.startswith(CORE_SAFETY_RULES))
-        self.assertIn("You are VoidBot, a practical coding agent.", prompt)
+        self.assertIn("You are Memnixa, a practical coding agent.", prompt)
         self.assertIn("## Runtime Environment", prompt)
 
     def test_custom_system_prompt_is_kept_after_core_safety_rules(self) -> None:

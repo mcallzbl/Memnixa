@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voidbot.config import (
+from memnixa.config import (
     build_example_config,
     get_default_config_path,
     get_default_database_path,
@@ -57,9 +57,9 @@ class ConfigLoadingTests(unittest.TestCase):
 
     def test_loads_user_home_config_when_current_directory_has_no_config(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
-            voidbot_home = Path(temp_dir) / ".voidbot"
-            voidbot_home.mkdir(parents=True, exist_ok=True)
-            user_config_path = voidbot_home / "config.json"
+            memnixa_home = Path(temp_dir) / ".memnixa"
+            memnixa_home.mkdir(parents=True, exist_ok=True)
+            user_config_path = memnixa_home / "config.json"
             user_config_path.write_text(
                 json.dumps(
                     {
@@ -78,7 +78,7 @@ class ConfigLoadingTests(unittest.TestCase):
             )
             with patch.dict(
                 os.environ,
-                {"VOIDBOT_HOME": str(voidbot_home)},
+                {"MEMNIXA_HOME": str(memnixa_home)},
                 clear=False,
             ):
                 with tempfile.TemporaryDirectory() as cwd_dir:
@@ -131,27 +131,27 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertTrue(config.channels.qq.enabled)
         self.assertEqual(config.channels.qq.secret, "qq_s")
 
-    def test_default_database_path_comes_from_user_voidbot_home(self) -> None:
+    def test_default_database_path_comes_from_user_memnixa_home(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
-            voidbot_home = Path(temp_dir) / ".voidbot"
+            memnixa_home = Path(temp_dir) / ".memnixa"
             with patch.dict(
                 os.environ,
-                {"VOIDBOT_HOME": str(voidbot_home)},
+                {"MEMNIXA_HOME": str(memnixa_home)},
                 clear=False,
             ):
                 database_path = get_default_database_path()
                 config_path = get_default_config_path()
 
-        self.assertEqual(database_path, voidbot_home / "voidbot.db")
-        self.assertEqual(config_path, voidbot_home / "config.json")
+        self.assertEqual(database_path, memnixa_home / "memnixa.db")
+        self.assertEqual(config_path, memnixa_home / "config.json")
 
     def test_sync_default_config_adds_missing_fields_without_overwriting_existing_ones(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
-            voidbot_home = Path(temp_dir) / ".voidbot"
-            voidbot_home.mkdir(parents=True, exist_ok=True)
-            config_path = voidbot_home / "config.json"
+            memnixa_home = Path(temp_dir) / ".memnixa"
+            memnixa_home.mkdir(parents=True, exist_ok=True)
+            config_path = memnixa_home / "config.json"
             config_path.write_text(
                 json.dumps(
                     {
@@ -176,7 +176,7 @@ class ConfigLoadingTests(unittest.TestCase):
             )
             with patch.dict(
                 os.environ,
-                {"VOIDBOT_HOME": str(voidbot_home)},
+                {"MEMNIXA_HOME": str(memnixa_home)},
                 clear=False,
             ):
                 synced_path, created, added_paths = sync_default_config()

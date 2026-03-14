@@ -1,10 +1,10 @@
-# VoidBot 中文文档
+# Memnixa 中文文档
 
 [返回文档入口](README.md) | [English Version](README.en.md) | [架构文档](docs/architecture.zh-CN.md)
 
 ## 项目简介
 
-VoidBot 是一个 Python 智能体
+Memnixa 是一个 Python 智能体
 
 支持 CLI、gateway、SQLite 持久化、多模型配置与会话级切换
 
@@ -30,7 +30,7 @@ uv tool install --editable .
 安装完成后，可以直接使用：
 
 ```bash
-voidbot --help
+memnixa --help
 ```
 
 也可以使用 `Makefile`：
@@ -44,17 +44,17 @@ make run
 
 ## 快速开始
 
-1. 同步默认配置到 `~/.voidbot/config.json`
+1. 同步默认配置到 `~/.memnixa/config.json`
 
 ```bash
-voidbot config sync
+memnixa config sync
 ```
 
 2. 查看或打开配置文件
 
 ```bash
-voidbot config path
-voidbot config open
+memnixa config path
+memnixa config open
 ```
 
 3. 安装后添加一个模型
@@ -64,7 +64,7 @@ voidbot config open
 例如添加 OpenAI：
 
 ```bash
-voidbot config add-model \
+memnixa config add-model \
   --provider openai_chatgpt \
   --api-key YOUR_OPENAI_API_KEY \
   --model gpt-4.1-mini \
@@ -76,7 +76,7 @@ voidbot config add-model \
 例如添加智谱 Coding Plan：
 
 ```bash
-voidbot config add-model \
+memnixa config add-model \
   --provider zhipu_coding_plan \
   --api-key YOUR_ZHIPU_API_KEY \
   --model glm-4.7 \
@@ -88,7 +88,7 @@ voidbot config add-model \
 例如添加自定义 OpenAI 兼容接口：
 
 ```bash
-voidbot config add-model \
+memnixa config add-model \
   --provider custom_openai_compatible \
   --api-key YOUR_API_KEY \
   --api-base http://localhost:8000/v1 \
@@ -98,31 +98,31 @@ voidbot config add-model \
   --set-default
 ```
 
-执行后，配置会写入 `~/.voidbot/config.json` 或当前项目的 `config.json`，之后就可以直接连接到大模型。
+执行后，配置会写入 `~/.memnixa/config.json` 或当前项目的 `config.json`，之后就可以直接连接到大模型。
 
 4. 如有需要，再手动补充或调整配置字段
 
 5. 启动 CLI
 
 ```bash
-voidbot
+memnixa
 ```
 
 6. 单次执行
 
 ```bash
-voidbot --message "Summarize this repository"
+memnixa --message "Summarize this repository"
 ```
 
 7. 启动 gateway
 
 ```bash
-voidbot gateway
+memnixa gateway
 ```
 
 8. 在渠道对话里查看当前身份
 
-先在飞书或 QQ 里给 VoidBot 发：
+先在飞书或 QQ 里给 Memnixa 发：
 
 ```text
 /whoami
@@ -143,13 +143,13 @@ voidbot gateway
 例如飞书：
 
 ```bash
-voidbot identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
+memnixa identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
 ```
 
 例如 QQ：
 
 ```bash
-voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
+memnixa identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
 ```
 
 执行后，这个渠道身份就会被系统层认定为主人，不依赖大模型自己推断。
@@ -167,9 +167,9 @@ voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
 11. 查看 SQLite 数据
 
 ```bash
-voidbot data dump
-voidbot data dump --session-id main
-voidbot data export-memory
+memnixa data dump
+memnixa data dump --session-id main
+memnixa data export-memory
 ```
 
 常用 `make` 目标：
@@ -255,7 +255,7 @@ voidbot data export-memory
 
 ## 长期记忆
 
-VoidBot 现在提供一层首版长期记忆能力，叠加在已有的会话历史和压缩摘要之上。
+Memnixa 现在提供一层首版长期记忆能力，叠加在已有的会话历史和压缩摘要之上。
 
 设计方式：
 
@@ -266,9 +266,9 @@ VoidBot 现在提供一层首版长期记忆能力，叠加在已有的会话历
 
 开启记忆后：
 
-- VoidBot 会在当前轮开始前，把召回到的稳定记忆作为额外 `system` 消息注入
+- Memnixa 会在当前轮开始前，把召回到的稳定记忆作为额外 `system` 消息注入
 - 模型可以主动调用 `memory_search` 和 `memory_get`
-- 当前轮结束后，VoidBot 会调用配置好的记忆提取 provider，提取候选长期记忆，再做校验与落库
+- 当前轮结束后，Memnixa 会调用配置好的记忆提取 provider，提取候选长期记忆，再做校验与落库
 
 ### 配置
 
@@ -335,7 +335,7 @@ VoidBot 现在提供一层首版长期记忆能力，叠加在已有的会话历
 您现在可以通过下面两个接口导出全部长期记忆：
 
 ```bash
-voidbot data export-memory
+memnixa data export-memory
 ```
 
 或者通过 gateway：
@@ -360,11 +360,11 @@ GET /v1/memory/export
 
 像 API Key、密码、Cookie、Token 这类敏感信息会被过滤，不应该进入长期记忆。
 
-其中 `self_model` 会写入固定作用域 `self:voidbot`，用于保存智能体自己的长期身份、角色、能力边界和行为契约。这类记忆会跨用户、跨 session、跨当前工作区上下文生效。
+其中 `self_model` 会写入固定作用域 `self:memnixa`，用于保存智能体自己的长期身份、角色、能力边界和行为契约。这类记忆会跨用户、跨 session、跨当前工作区上下文生效。
 
 ## Skills
 
-VoidBot 现在支持一版 OpenClaw 风格的本地 Skills 能力。
+Memnixa 现在支持一版 OpenClaw 风格的本地 Skills 能力。
 
 设计方式：
 
@@ -378,7 +378,7 @@ VoidBot 现在支持一版 OpenClaw 风格的本地 Skills 能力。
 - `<workspace>/skills`
 - `<workspace>/.agents/skills`
 - `~/.agents/skills`
-- `~/.voidbot/skills`
+- `~/.memnixa/skills`
 
 每个 skill 目录至少需要一个 `SKILL.md`，推荐使用 AgentSkills 风格的 frontmatter：
 
@@ -404,15 +404,15 @@ Always confirm version, changelog, and tests.
 
 1. 在该渠道私聊里发送 `/whoami`
 2. 记下返回里的 `actor_external_id`
-3. 在本地执行 `voidbot identity bind-owner --channel <channel> --external-id <id>`
+3. 在本地执行 `memnixa identity bind-owner --channel <channel> --external-id <id>`
 4. 之后该渠道直聊会被路由到主会话 `main`
 
 可用命令：
 
 ```bash
-voidbot identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
-voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
-voidbot identity list
+memnixa identity bind-owner --channel feishu --external-id YOUR_FEISHU_OPEN_ID
+memnixa identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
+memnixa identity list
 ```
 
 说明：
@@ -423,22 +423,22 @@ voidbot identity list
 
 ## 用户目录
 
-默认用户级数据目录为 `~/.voidbot`：
+默认用户级数据目录为 `~/.memnixa`：
 
-- `~/.voidbot/config.json`
-- `~/.voidbot/voidbot.db`
-- `~/.voidbot/cli_history`
+- `~/.memnixa/config.json`
+- `~/.memnixa/memnixa.db`
+- `~/.memnixa/cli_history`
 
 不带 `--config` 时，配置查找顺序是：
 
 1. `./config.json`
-2. `~/.voidbot/config.json`
+2. `~/.memnixa/config.json`
 
 ## 说明
 
 - 模型调用层目前优先支持 OpenAI 兼容接口
 - 内置工具有 `list_dir`、`read_file`、`write_file`、`run_command`
-- 当历史上下文接近窗口上限时，VoidBot 会把较早的消息压缩为摘要，并保留最近的活动尾部消息
-- 如果模型直接返回上下文超限错误，VoidBot 会尝试自动压缩并重试
-- `voidbot` 默认启动交互式 CLI
-- `voidbot gateway` 启动 HTTP 与已启用渠道监听
+- 当历史上下文接近窗口上限时，Memnixa 会把较早的消息压缩为摘要，并保留最近的活动尾部消息
+- 如果模型直接返回上下文超限错误，Memnixa 会尝试自动压缩并重试
+- `memnixa` 默认启动交互式 CLI
+- `memnixa gateway` 启动 HTTP 与已启用渠道监听

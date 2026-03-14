@@ -870,7 +870,7 @@ wheels = [
 ]
 
 [[package]]
-name = "voidbot"
+name = "memnixa"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from voidbot.providers.registry import get_provider_spec
+from memnixa.providers.registry import get_provider_spec
 
 
 class ProviderRegistryTests(unittest.TestCase):

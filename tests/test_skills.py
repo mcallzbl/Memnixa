@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voidbot.skills import build_skills_prompt, discover_skills
-from voidbot.tools.skills import ListSkillsTool, ReadSkillTool
+from memnixa.skills import build_skills_prompt, discover_skills
+from memnixa.tools.skills import ListSkillsTool, ReadSkillTool
 
 
 class SkillsTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class SkillsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir) / "workspace"
             workspace.mkdir(parents=True, exist_ok=True)
-            managed_home = Path(temp_dir) / ".voidbot"
+            managed_home = Path(temp_dir) / ".memnixa"
             managed_root = managed_home / "skills" / "demo-skill"
             managed_root.mkdir(parents=True, exist_ok=True)
             (managed_root / "SKILL.md").write_text(
@@ -28,7 +28,7 @@ class SkillsTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with patch("voidbot.skills.get_voidbot_home", return_value=managed_home):
+            with patch("memnixa.skills.get_memnixa_home", return_value=managed_home):
                 with patch("pathlib.Path.home", return_value=Path(temp_dir) / "home"):
                     skills = discover_skills(workspace)
 
@@ -45,7 +45,7 @@ class SkillsTests(unittest.TestCase):
                 "---\nname: demo-skill\ndescription: demo description\n---\n",
                 encoding="utf-8",
             )
-            with patch("voidbot.skills.get_voidbot_home", return_value=Path(temp_dir) / ".voidbot"):
+            with patch("memnixa.skills.get_memnixa_home", return_value=Path(temp_dir) / ".memnixa"):
                 with patch("pathlib.Path.home", return_value=Path(temp_dir) / "home"):
                     skills = discover_skills(workspace)
 
@@ -69,7 +69,7 @@ class SkillsTests(unittest.TestCase):
                 "Use this reference when needed.",
                 encoding="utf-8",
             )
-            with patch("voidbot.skills.get_voidbot_home", return_value=Path(temp_dir) / ".voidbot"):
+            with patch("memnixa.skills.get_memnixa_home", return_value=Path(temp_dir) / ".memnixa"):
                 with patch("pathlib.Path.home", return_value=Path(temp_dir) / "home"):
                     skills = discover_skills(workspace)
 

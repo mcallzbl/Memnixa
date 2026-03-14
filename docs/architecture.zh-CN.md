@@ -1,4 +1,4 @@
-# VoidBot 架构文档
+# Memnixa 架构文档
 
 [返回入口](../README.md) | [中文总览](../README.zh-CN.md) | [English Version](architecture.en.md)
 
@@ -14,11 +14,11 @@
 
 涉及文件：
 
-- `src/voidbot/gateway/cli.py`
-- `src/voidbot/gateway/client.py`
-- `src/voidbot/gateway/messages.py`
-- `src/voidbot/gateway/server.py`
-- `src/voidbot/channels/*`
+- `src/memnixa/gateway/cli.py`
+- `src/memnixa/gateway/client.py`
+- `src/memnixa/gateway/messages.py`
+- `src/memnixa/gateway/server.py`
+- `src/memnixa/channels/*`
 
 职责：
 
@@ -27,15 +27,15 @@
 - 生成 `session_id`、`run_id`、`message_id`
 - 决定走本地 runtime 还是独立 gateway
 - 接收 HTTP / 飞书 / QQ 消息
-- 管理 `~/.voidbot` 下的配置、数据导出和历史输入
+- 管理 `~/.memnixa` 下的配置、数据导出和历史输入
 
 ### 2. Runtime
 
 涉及文件：
 
-- `src/voidbot/agent.py`
-- `src/voidbot/context.py`
-- `src/voidbot/session.py`
+- `src/memnixa/agent.py`
+- `src/memnixa/context.py`
+- `src/memnixa/session.py`
 
 职责：
 
@@ -49,11 +49,11 @@
 
 涉及文件：
 
-- `src/voidbot/providers/base.py`
-- `src/voidbot/providers/manager.py`
-- `src/voidbot/providers/registry.py`
-- `src/voidbot/providers/compat.py`
-- `src/voidbot/providers/openai_compatible.py`
+- `src/memnixa/providers/base.py`
+- `src/memnixa/providers/manager.py`
+- `src/memnixa/providers/registry.py`
+- `src/memnixa/providers/compat.py`
+- `src/memnixa/providers/openai_compatible.py`
 
 职责：
 
@@ -66,9 +66,9 @@
 
 涉及文件：
 
-- `src/voidbot/tools/base.py`
-- `src/voidbot/tools/filesystem.py`
-- `src/voidbot/tools/shell.py`
+- `src/memnixa/tools/base.py`
+- `src/memnixa/tools/filesystem.py`
+- `src/memnixa/tools/shell.py`
 
 职责：
 
@@ -90,14 +90,14 @@ CLI / 渠道消息
 ```
 
 ```text
-voidbot config sync
+memnixa config sync
   -> 内置示例配置
   -> 合并缺失字段
   -> 保留用户已有字段
 ```
 
 ```text
-voidbot data dump
+memnixa data dump
   -> 读取 SQLite
   -> 输出 session 与 message 数据
 ```

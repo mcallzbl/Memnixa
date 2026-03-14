@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voidbot.tools import build_default_tool_registry
+from memnixa.tools import build_default_tool_registry
 
 
 class FakeHTTPResponse:
@@ -139,7 +139,7 @@ class ToolRegistryTests(unittest.TestCase):
 
             result = registry.execute(
                 "search_web",
-                {"query": "voidbot project", "page_size": 4000},
+                {"query": "memnixa project", "page_size": 4000},
             )
 
         self.assertIn("search_web", schema_names)
@@ -171,15 +171,15 @@ class ToolRegistryTests(unittest.TestCase):
             with patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 result = registry.execute(
                     "search_web",
-                    {"query": "voidbot project", "page_size": 4000},
+                    {"query": "memnixa project", "page_size": 4000},
                 )
 
         self.assertIn("search_web", schema_names)
         self.assertTrue(result.ok)
-        self.assertEqual(result.data["query"], "voidbot project")
+        self.assertEqual(result.data["query"], "memnixa project")
         self.assertEqual(
             captured_request["url"],
-            "https://s.jina.ai/voidbot%20project",
+            "https://s.jina.ai/memnixa%20project",
         )
         self.assertEqual(captured_request["authorization"], "Bearer jina-key")
 

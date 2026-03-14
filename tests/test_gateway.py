@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
-from voidbot.config import AppConfig
-from voidbot.gateway.cli import (
+from memnixa.config import AppConfig
+from memnixa.gateway.cli import (
     _run_one_turn,
     build_parser,
     run_identity_bind_owner_command,
@@ -20,9 +20,9 @@ from voidbot.gateway.cli import (
     run_config_sync_command,
     run_data_dump_command,
 )
-from voidbot.gateway.messages import InboundMessageContext
-from voidbot.gateway.server import GatewayApplication
-from voidbot.models import RunTurnResult
+from memnixa.gateway.messages import InboundMessageContext
+from memnixa.gateway.server import GatewayApplication
+from memnixa.models import RunTurnResult
 
 
 @dataclass
@@ -63,7 +63,7 @@ class GatewayTests(unittest.TestCase):
                 "source_mode": "cli_gateway",
                 "channel": "cli",
                 "launch_cwd": "/tmp/demo-launch",
-                "entrypoint_path": "/usr/local/bin/voidbot",
+                "entrypoint_path": "/usr/local/bin/memnixa",
                 "python_executable": "/usr/bin/python3.12",
             }
         )
@@ -76,7 +76,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(runtime.last_inbound.source_mode, "cli_gateway")
         self.assertEqual(runtime.last_inbound.channel, "cli")
         self.assertEqual(runtime.last_inbound.launch_cwd, "/tmp/demo-launch")
-        self.assertEqual(runtime.last_inbound.entrypoint_path, "/usr/local/bin/voidbot")
+        self.assertEqual(runtime.last_inbound.entrypoint_path, "/usr/local/bin/memnixa")
         self.assertEqual(runtime.last_inbound.python_executable, "/usr/bin/python3.12")
         self.assertEqual(runtime.last_inbound.actor_identity_status, "owner")
         self.assertEqual(runtime.last_inbound.actor_user_id, "owner")
@@ -161,7 +161,7 @@ class GatewayTests(unittest.TestCase):
         application.shutdown()
 
     def test_gateway_mode_calls_gateway_client(self) -> None:
-        with patch("voidbot.gateway.cli.GatewayClient.run_agent") as run_agent:
+        with patch("memnixa.gateway.cli.GatewayClient.run_agent") as run_agent:
             run_agent.return_value = {
                 "ok": True,
                 "session_id": "main",
@@ -203,10 +203,10 @@ class GatewayTests(unittest.TestCase):
             {"runtime": FakeRuntime(config=config)},
         )()
         with patch(
-            "voidbot.gateway.cli._run_via_gateway",
+            "memnixa.gateway.cli._run_via_gateway",
             side_effect=RuntimeError("gateway down"),
         ):
-            with patch("voidbot.gateway.cli.build_app", return_value=fake_app):
+            with patch("memnixa.gateway.cli.build_app", return_value=fake_app):
                 result = _run_one_turn(
                     message="hello local",
                     via="auto",
@@ -255,7 +255,7 @@ class GatewayTests(unittest.TestCase):
         )()
         seen_events: list[dict] = []
 
-        with patch("voidbot.gateway.cli.build_app", return_value=fake_app):
+        with patch("memnixa.gateway.cli.build_app", return_value=fake_app):
             result = _run_one_turn(
                 message="hello local",
                 via="local",
@@ -269,7 +269,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_cli_via_can_come_from_config(self) -> None:
         config = AppConfig(api_key="test-key", cli_via="gateway")
-        with patch("voidbot.gateway.cli._run_via_gateway") as run_via_gateway:
+        with patch("memnixa.gateway.cli._run_via_gateway") as run_via_gateway:
             run_via_gateway.return_value = {
                 "ok": True,
                 "session_id": "main",
@@ -282,8 +282,8 @@ class GatewayTests(unittest.TestCase):
                 "provider_label": "Model One",
                 "model_name": "model-one",
             }
-            with patch("voidbot.gateway.cli.load_config", return_value=config):
-                from voidbot.gateway.cli import run_agent_command
+            with patch("memnixa.gateway.cli.load_config", return_value=config):
+                from memnixa.gateway.cli import run_agent_command
 
                 run_agent_command(
                     config_path=None,
@@ -331,9 +331,9 @@ class GatewayTests(unittest.TestCase):
     def test_config_sync_command_prints_added_fields(self) -> None:
         buffer = io.StringIO()
         with patch(
-            "voidbot.gateway.cli.sync_default_config",
+            "memnixa.gateway.cli.sync_default_config",
             return_value=(
-                Path("/tmp/.voidbot/config.json"),
+                Path("/tmp/.memnixa/config.json"),
                 False,
                 ["default_provider"],
             ),
@@ -342,11 +342,11 @@ class GatewayTests(unittest.TestCase):
                 run_config_sync_command(show_path=False)
 
         output = buffer.getvalue()
-        self.assertIn("VoidBot config updated", output)
+        self.assertIn("Memnixa config updated", output)
         self.assertIn("default_provider", output)
 
     def test_parser_description_switches_with_locale(self) -> None:
-        with patch.dict("os.environ", {"VOIDBOT_LANG": "zh-CN"}, clear=False):
+        with patch.dict("os.environ", {"MEMNIXA_LANG": "zh-CN"}, clear=False):
             parser = build_parser()
 
         self.assertIn("命令行", parser.description)
@@ -356,7 +356,7 @@ class GatewayTests(unittest.TestCase):
         with patch("sys.stdout", buffer):
             run_config_path_command()
 
-        self.assertIn(".voidbot/config.json", buffer.getvalue())
+        self.assertIn(".memnixa/config.json", buffer.getvalue())
 
     def test_config_add_model_command_auto_generates_id_for_builtin_provider(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -443,19 +443,19 @@ class GatewayTests(unittest.TestCase):
     def test_config_open_command_opens_synced_path(self) -> None:
         buffer = io.StringIO()
         with patch(
-            "voidbot.gateway.cli.sync_default_config",
-            return_value=(Path("/tmp/.voidbot/config.json"), True, []),
+            "memnixa.gateway.cli.sync_default_config",
+            return_value=(Path("/tmp/.memnixa/config.json"), True, []),
         ):
-            with patch("voidbot.gateway.cli._open_path") as open_path:
+            with patch("memnixa.gateway.cli._open_path") as open_path:
                 with patch("sys.stdout", buffer):
                     run_config_open_command()
 
-        open_path.assert_called_once_with(Path("/tmp/.voidbot/config.json"))
+        open_path.assert_called_once_with(Path("/tmp/.memnixa/config.json"))
 
     def test_data_dump_command_prints_sqlite_data(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
-            config = AppConfig(database_path=Path(temp_dir) / "voidbot.db")
-            with patch("voidbot.gateway.cli.load_config", return_value=config):
+            config = AppConfig(database_path=Path(temp_dir) / "memnixa.db")
+            with patch("memnixa.gateway.cli.load_config", return_value=config):
                 run_identity_bind_owner_command(
                     config_path=None,
                     channel="qq",
