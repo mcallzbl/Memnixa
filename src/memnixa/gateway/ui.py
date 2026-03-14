@@ -12,6 +12,7 @@ from prompt_toolkit.history import FileHistory, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.shortcuts import clear
 from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -91,12 +92,10 @@ class TerminalUI:
 
     def print_welcome(self) -> None:
         """Render the CLI header."""
+        width = self._terminal_width()
         self.console.print(
             Rule(
-                title=(
-                    "[bold #7aa2f7]Memnixa[/bold #7aa2f7] "
-                    f"[#9aa5ce]{t('ui.title')}[/#9aa5ce]"
-                ),
+                title=self._build_header_title(width),
                 style="#414868",
             )
         )
@@ -114,11 +113,12 @@ class TerminalUI:
         if self.gateway_url:
             details.append(t("ui.gateway", value=self.gateway_url))
         self.console.print(
-            Panel.fit(
+            Panel(
                 "\n".join(details) + f"\n{t('ui.welcome')}" + f"\n{t('ui.model_help')}",
                 title=f"[bold #c0caf5]{t('ui.session')}[/bold #c0caf5]",
                 border_style="#7aa2f7",
                 padding=(0, 1),
+                expand=True,
             )
         )
 
@@ -133,7 +133,7 @@ class TerminalUI:
             ),
             bottom_toolbar=self._bottom_toolbar,
             prompt_continuation=lambda width, line_number, is_soft_wrap: (
-                " " * (width - 3) + "│ "
+                " " * max(width - 3, 0) + "│ "
             ),
         )
 
@@ -157,7 +157,11 @@ class TerminalUI:
 
     def render_stream_event(self, event: dict) -> None:
         """Render one runtime event immediately."""
-        rendered = _render_runtime_event(event)
+        rendered = _render_runtime_event(
+            event,
+            width=self._terminal_width(),
+            height=self._terminal_height(),
+        )
         if rendered is not None:
             self.console.print(rendered)
 
@@ -177,11 +181,22 @@ class TerminalUI:
 
         if render_tool_events:
             for index, event in enumerate(result.get("tool_events") or [], start=1):
-                self.console.print(_render_tool_event(event, index))
+                self.console.print(
+                    _render_tool_event(
+                        event,
+                        index,
+                        width=self._terminal_width(),
+                        height=self._terminal_height(),
+                    )
+                )
 
         if render_runtime_events:
             for event in result.get("runtime_events") or []:
-                rendered = _render_runtime_event(event)
+                rendered = _render_runtime_event(
+                    event,
+                    width=self._terminal_width(),
+                    height=self._terminal_height(),
+                )
                 if rendered is not None:
                     self.console.print(rendered)
 
@@ -190,7 +205,10 @@ class TerminalUI:
             Panel(
                 Markdown(reply_text or "(no reply)"),
                 title=f"[bold #7aa2f7]{t('ui.assistant')}[/bold #7aa2f7]",
-                subtitle=_build_reply_subtitle(result),
+                subtitle=_build_reply_subtitle(
+                    result,
+                    width=self._terminal_width(),
+                ),
                 subtitle_align="right",
                 border_style="#7aa2f7",
                 padding=(0, 1),
@@ -207,20 +225,7 @@ class TerminalUI:
             )
 
     def _bottom_toolbar(self) -> HTML:
-        gateway = self.gateway_url or "-"
-        return HTML(
-            "<bottom>"
-            + t(
-                "ui.toolbar",
-                via=self.via,
-                provider_id=self.active_provider_id,
-                provider_label=self.active_provider_label,
-                model=self.active_model_name,
-                gateway=gateway,
-            )
-            + t("ui.exit_hint")
-            + "</bottom>"
-        )
+        return HTML(f"<bottom>{self._toolbar_text()}</bottom>")
 
     def _apply_result_state(self, result: dict) -> None:
         provider_id = result.get("provider_id")
@@ -232,6 +237,46 @@ class TerminalUI:
             self.active_provider_label = str(provider_label)
         if model_name:
             self.active_model_name = str(model_name)
+
+    def _terminal_width(self) -> int:
+        return max(self.console.size.width, 20)
+
+    def _terminal_height(self) -> int:
+        return max(self.console.size.height, 8)
+
+    def _build_header_title(self, width: int | None = None) -> Text:
+        resolved_width = width or self._terminal_width()
+        title = Text("Memnixa", style="bold #7aa2f7")
+        subtitle = t("ui.title")
+        if resolved_width >= 40:
+            title.append(f" {subtitle}", style="#9aa5ce")
+        return title
+
+    def _toolbar_text(self, width: int | None = None) -> str:
+        resolved_width = max(width or self._terminal_width(), 20)
+        gateway = self.gateway_url or "-"
+        brand = "Memnixa"
+        mode = t("ui.mode", value=self.via)
+        provider = t(
+            "ui.provider",
+            id=self.active_provider_id,
+            label=self.active_provider_label,
+        )
+        model = t("ui.model", value=self.active_model_name)
+        gateway_text = t("ui.gateway", value=gateway)
+        exit_hint = t("ui.exit_hint_short")
+        candidates = [
+            [brand, mode, provider, model, gateway_text, exit_hint],
+            [brand, mode, provider, model, exit_hint],
+            [brand, mode, model, exit_hint],
+            [brand, model, exit_hint],
+            [brand, exit_hint],
+        ]
+        for parts in candidates:
+            line = f" {' • '.join(parts)} "
+            if get_cwidth(line) <= resolved_width:
+                return line
+        return _truncate_display_width(f" {brand} • {exit_hint} ", resolved_width)
 
 
 def run_terminal_loop(
@@ -300,11 +345,18 @@ def _build_key_bindings() -> KeyBindings:
     return bindings
 
 
-def _render_tool_event(event: dict, index: int) -> Panel:
+def _render_tool_event(
+    event: dict,
+    index: int,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+) -> Panel:
     arguments = _stringify_tool_payload(event.get("arguments") or {})
     result = _stringify_tool_payload(event.get("result") or {})
-    if len(result) > 800:
-        result = result[:800] + "\n...[truncated]"
+    max_chars = _tool_payload_limit(width=width, height=height)
+    if len(result) > max_chars:
+        result = result[:max_chars] + "\n...[truncated]"
 
     table = Table.grid(padding=(0, 1))
     table.add_row(Text("arguments", style="#9aa5ce"), Text(arguments, style="#c0caf5"))
@@ -323,24 +375,52 @@ def _stringify_tool_payload(value: object) -> str:
     return str(value)
 
 
-def _build_reply_subtitle(result: dict) -> str:
+def _build_reply_subtitle(result: dict, *, width: int | None = None) -> str:
+    resolved_width = max(width or 80, 20)
     tool_count = len(result.get("tool_events") or [])
-    provider = result.get("provider_id") or "?"
-    model = result.get("model_name") or "(unknown)"
-    return (
-        f"{t('reply.mode', value=result.get('mode'))} · "
-        f"{t('reply.iter', value=result.get('iterations'))} · "
-        f"{t('reply.tools', value=tool_count)} · "
-        f"{t('reply.provider', value=provider)} · "
-        f"{t('reply.model', value=model)} · "
-        f"{t('reply.run', value=result.get('run_id'))}"
-    )
+    candidates = [
+        [
+            t("reply.mode", value=result.get("mode")),
+            t("reply.iter", value=result.get("iterations")),
+            t("reply.tools", value=tool_count),
+            t("reply.provider", value=result.get("provider_id") or "?"),
+            t("reply.model", value=result.get("model_name") or "(unknown)"),
+            t("reply.run", value=result.get("run_id")),
+        ],
+        [
+            t("reply.mode", value=result.get("mode")),
+            t("reply.iter", value=result.get("iterations")),
+            t("reply.tools", value=tool_count),
+            t("reply.model", value=result.get("model_name") or "(unknown)"),
+        ],
+        [
+            t("reply.mode", value=result.get("mode")),
+            t("reply.tools", value=tool_count),
+            t("reply.model", value=result.get("model_name") or "(unknown)"),
+        ],
+        [t("reply.mode", value=result.get("mode"))],
+    ]
+    for parts in candidates:
+        line = " · ".join(parts)
+        if get_cwidth(line) <= resolved_width:
+            return line
+    return _truncate_display_width(candidates[-1][0], resolved_width)
 
 
-def _render_runtime_event(event: dict) -> Panel | Text | None:
+def _render_runtime_event(
+    event: dict,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+) -> Panel | Text | None:
     event_type = str(event.get("type") or "").strip().lower()
     if event_type == "tool":
-        return _render_tool_event(event, int(event.get("tool_index") or 1))
+        return _render_tool_event(
+            event,
+            int(event.get("tool_index") or 1),
+            width=width,
+            height=height,
+        )
     if event_type != "memory":
         return None
     phase = str(event.get("phase") or "info").strip().lower()
@@ -359,3 +439,28 @@ def _render_runtime_event(event: dict) -> Panel | Text | None:
     prefix = icon_map.get(phase, "memory")
     message = str(event.get("message") or "memory event")
     return Text(f"[{prefix}] {message}", style=style_map.get(phase, "#9aa5ce"))
+
+
+def _tool_payload_limit(*, width: int | None = None, height: int | None = None) -> int:
+    resolved_width = max(width or 80, 20)
+    resolved_height = max(height or 24, 8)
+    return max(240, min(4000, int(resolved_width * max(resolved_height - 8, 6) * 1.2)))
+
+
+def _truncate_display_width(text: str, max_width: int) -> str:
+    resolved_width = max(max_width, 1)
+    if get_cwidth(text) <= resolved_width:
+        return text
+    ellipsis = "..."
+    if resolved_width <= len(ellipsis):
+        return ellipsis[:resolved_width]
+    target_width = resolved_width - len(ellipsis)
+    rendered: list[str] = []
+    used_width = 0
+    for char in text:
+        char_width = max(get_cwidth(char), 0)
+        if used_width + char_width > target_width:
+            break
+        rendered.append(char)
+        used_width += char_width
+    return "".join(rendered).rstrip() + ellipsis
