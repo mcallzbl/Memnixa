@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import Callable
 
 from voidbot.app import build_app
 from voidbot.channels.manager import ChannelManager
@@ -36,6 +37,8 @@ from voidbot.runtime_env import (
     resolve_python_executable,
 )
 from voidbot.session import SessionStore
+
+RuntimeEventHandler = Callable[[dict], None]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -159,6 +162,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help=t("cli.help.data.limit"),
     )
+    export_memory_parser = data_subparsers.add_parser(
+        "export-memory",
+        help="Export all stored long-term memory items as JSON.",
+    )
+    export_memory_parser.add_argument(
+        "--config",
+        type=Path,
+        help=_config_help_text(),
+    )
 
     identity_parser = subparsers.add_parser(
         "identity",
@@ -250,6 +262,9 @@ def main() -> None:
             limit=args.limit,
         )
         return
+    if args.command == "data" and args.data_command == "export-memory":
+        run_data_export_memory_command(config_path=args.config)
+        return
     if args.command == "identity":
         if args.identity_command == "bind-owner":
             run_identity_bind_owner_command(
@@ -325,11 +340,12 @@ def run_agent_command(
         via=effective_via,
         config=local_config,
         gateway_url=resolved_gateway_url,
-        execute=lambda user_message: _run_one_turn(
+        execute=lambda user_message, event_callback=None: _run_one_turn(
             message=user_message,
             via=effective_via,
             config=local_config,
             gateway_url=resolved_gateway_url,
+            event_callback=event_callback,
         ),
     )
 
@@ -492,6 +508,14 @@ def run_data_dump_command(
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def run_data_export_memory_command(*, config_path: Path | None) -> None:
+    """Print all stored long-term memory items as JSON."""
+    config = load_config(config_path, require_api_key=False)
+    store = SessionStore(config.storage_path)
+    payload = store.export_memory_items()
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
 def run_identity_bind_owner_command(
     *,
     config_path: Path | None,
@@ -627,6 +651,7 @@ def _run_one_turn(
     via: str,
     config: AppConfig | None,
     gateway_url: str | None,
+    event_callback: RuntimeEventHandler | None = None,
 ) -> dict:
     inbound = InboundMessageContext(
         session_id="main",
@@ -644,7 +669,7 @@ def _run_one_turn(
         actor_is_owner=True,
     )
     if via == "local":
-        return _run_local(inbound, config)
+        return _run_local(inbound, config, event_callback=event_callback)
     if via == "gateway":
         return _run_via_gateway(inbound, gateway_url)
     try:
@@ -652,16 +677,21 @@ def _run_one_turn(
     except Exception as exc:
         if config is None:
             raise RuntimeError(t("agent.auto_no_fallback", error=exc)) from exc
-        result = _run_local(inbound, config)
+        result = _run_local(inbound, config, event_callback=event_callback)
         result["meta"] = {"fallback": "local", "gateway_error": str(exc)}
         return result
 
 
-def _run_local(inbound: InboundMessageContext, config: AppConfig | None) -> dict:
+def _run_local(
+    inbound: InboundMessageContext,
+    config: AppConfig | None,
+    *,
+    event_callback: RuntimeEventHandler | None = None,
+) -> dict:
     if config is None:
         raise ValueError(t("agent.local_requires_config"))
     app = build_app(config)
-    result = app.runtime.run_turn(inbound)
+    result = app.runtime.run_turn(inbound, event_callback=event_callback)
     return {
         "ok": True,
         "mode": "local",
@@ -671,6 +701,7 @@ def _run_local(inbound: InboundMessageContext, config: AppConfig | None) -> dict
         "reply": result.reply,
         "iterations": result.iterations,
         "tool_events": result.tool_events,
+        "runtime_events": result.runtime_events,
         "provider_id": result.provider_id,
         "provider_label": result.provider_label,
         "model_name": result.model_name,

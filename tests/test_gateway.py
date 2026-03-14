@@ -30,7 +30,12 @@ class FakeRuntime:
     config: AppConfig
     last_inbound: InboundMessageContext | None = None
 
-    def run_turn(self, inbound: InboundMessageContext) -> RunTurnResult:
+    def run_turn(
+        self,
+        inbound: InboundMessageContext,
+        *,
+        event_callback=None,
+    ) -> RunTurnResult:
         self.last_inbound = inbound
         return RunTurnResult(
             reply=f"echo:{inbound.body_for_agent}",
@@ -93,7 +98,12 @@ class GatewayTests(unittest.TestCase):
                 self.release_first = threading.Event()
                 self.order: list[str] = []
 
-            def run_turn(self, inbound: InboundMessageContext) -> RunTurnResult:
+            def run_turn(
+                self,
+                inbound: InboundMessageContext,
+                *,
+                event_callback=None,
+            ) -> RunTurnResult:
                 with self.lock:
                     self.active += 1
                     self.max_active = max(self.max_active, self.active)
@@ -208,6 +218,54 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(result["mode"], "local")
         self.assertEqual(result["provider_id"], "1")
         self.assertEqual(result["meta"]["fallback"], "local")
+
+    def test_local_mode_forwards_runtime_event_callback(self) -> None:
+        config = AppConfig(api_key="test-key")
+
+        @dataclass
+        class StreamingRuntime:
+            config: AppConfig
+
+            def run_turn(
+                self,
+                inbound: InboundMessageContext,
+                *,
+                event_callback=None,
+            ) -> RunTurnResult:
+                event = {
+                    "type": "memory",
+                    "phase": "error",
+                    "message": "Network timeout after 9s",
+                }
+                if event_callback is not None:
+                    event_callback(event)
+                return RunTurnResult(
+                    reply=f"echo:{inbound.body_for_agent}",
+                    iterations=1,
+                    runtime_events=[event],
+                    provider_id="1",
+                    provider_label="Model One",
+                    model_name="model-one",
+                )
+
+        fake_app = type(
+            "FakeApp",
+            (),
+            {"runtime": StreamingRuntime(config=config)},
+        )()
+        seen_events: list[dict] = []
+
+        with patch("voidbot.gateway.cli.build_app", return_value=fake_app):
+            result = _run_one_turn(
+                message="hello local",
+                via="local",
+                config=config,
+                gateway_url=None,
+                event_callback=seen_events.append,
+            )
+
+        self.assertEqual(seen_events, result["runtime_events"])
+        self.assertEqual(result["runtime_events"][0]["message"], "Network timeout after 9s")
 
     def test_cli_via_can_come_from_config(self) -> None:
         config = AppConfig(api_key="test-key", cli_via="gateway")

@@ -46,6 +46,7 @@ class ContextBuilder:
         tool_summaries: list[str],
         provider_summary: str,
         compaction_summary: str | None = None,
+        memory_context: str | None = None,
     ) -> list[dict]:
         """Build a chat completion message array."""
         messages: list[dict] = [
@@ -70,6 +71,8 @@ class ContextBuilder:
                     ),
                 }
             )
+        if memory_context:
+            messages.append({"role": "system", "content": memory_context})
         messages.extend(history)
         messages.append({"role": "user", "content": inbound.body_for_agent})
         return messages

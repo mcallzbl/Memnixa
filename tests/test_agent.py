@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from voidbot.agent import AgentRuntime
-from voidbot.config import AppConfig, ProviderConfig
+from voidbot.config import AppConfig, MemoryConfig, ProviderConfig
 from voidbot.context import ContextBuilder
 from voidbot.context_window import estimate_prompt_tokens
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.models import LLMResponse, ToolCall
+from voidbot.memory import SELF_MEMORY_SCOPE
 from voidbot.runtime_env import RuntimeExecutionInfo
 from voidbot.session import SessionStore
 from voidbot.tools import build_default_tool_registry
@@ -144,6 +146,47 @@ class CompactionProviderManager(FakeProviderManager):
         return self.provider
 
 
+class MemoryExtractorProvider:
+    def __init__(self, content: str, *, raises_timeout: bool = False) -> None:
+        self.content = content
+        self.model_name = "memory-extractor-8b"
+        self.calls = 0
+        self.last_messages: list[dict] = []
+        self.raises_timeout = raises_timeout
+        self.timeout = 120
+
+    def chat(
+        self, messages: list[dict], tools: list[dict] | None = None
+    ) -> LLMResponse:
+        self.calls += 1
+        self.last_messages = messages
+        if self.raises_timeout:
+            raise TimeoutError("memory extractor timed out")
+        return LLMResponse(content=self.content)
+
+
+class MemoryAwareProviderManager(FakeProviderManager):
+    def __init__(self, extractor_content: str, *, raises_timeout: bool = False) -> None:
+        super().__init__()
+        self.profiles["8"] = ProviderConfig(
+            id="8",
+            preset="custom_openai_compatible",
+            api_key="memory-key",
+            api_base="http://localhost:11434/v1",
+            model="qwen-memory-8b",
+            label="Memory Extractor",
+        )
+        self.extractor = MemoryExtractorProvider(
+            extractor_content,
+            raises_timeout=raises_timeout,
+        )
+
+    def build(self, provider_id: str | None = None):
+        if str(provider_id or "1") == "8":
+            return self.extractor
+        return super().build(provider_id)
+
+
 class AgentRuntimeTests(unittest.TestCase):
     def _make_runtime(self, workspace: Path) -> AgentRuntime:
         config = AppConfig(
@@ -160,6 +203,40 @@ class AgentRuntimeTests(unittest.TestCase):
             tools=build_default_tool_registry(workspace),
             context_builder=ContextBuilder(config),
         )
+
+    def _make_memory_runtime(
+        self,
+        workspace: Path,
+        *,
+        extractor_content: str,
+        raises_timeout: bool = False,
+    ) -> tuple[AgentRuntime, MemoryAwareProviderManager]:
+        config = AppConfig(
+            api_key="test-key",
+            workspace=workspace,
+            database_path=workspace / ".voidbot/voidbot.db",
+            default_provider="1",
+            max_iterations=4,
+            memory=MemoryConfig(
+                enabled=True,
+                extraction_provider_id="8",
+                extraction_timeout_seconds=9,
+                retrieval_limit=5,
+                max_injected_chars=2400,
+            ),
+        )
+        providers = MemoryAwareProviderManager(
+            extractor_content,
+            raises_timeout=raises_timeout,
+        )
+        runtime = AgentRuntime(
+            config=config,
+            providers=providers,
+            session=SessionStore(config.storage_path),
+            tools=build_default_tool_registry(workspace),
+            context_builder=ContextBuilder(config),
+        )
+        return runtime, providers
 
     def _make_compaction_runtime(
         self,
@@ -305,6 +382,408 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(state.metadata["actor_identity_status"], "unknown")
         self.assertEqual(state.metadata["actor_role"], "unknown")
         self.assertFalse(state.metadata["actor_is_owner"])
+
+    def test_memory_context_is_injected_and_memory_tools_are_available(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime, providers = self._make_memory_runtime(
+                workspace,
+                extractor_content='{"items": []}',
+            )
+            runtime.session.upsert_memory_item(
+                scope_type="user",
+                scope_id="owner",
+                memory_type="preference",
+                content="The owner prefers concise answers in Chinese.",
+                conflict_key="language-style",
+                confidence=0.9,
+            )
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="How should you reply to me?",
+                body_for_agent="How should you reply to me?",
+                actor_identity_status="owner",
+                actor_user_id="owner",
+                actor_role="owner",
+                actor_external_id="owner",
+                actor_is_owner=True,
+            )
+
+            runtime.run_turn(inbound)
+
+        system_prompt = providers.last_messages[0]["content"]
+        injected_memory = providers.last_messages[1]["content"]
+        self.assertIn("## Recalled Memory", injected_memory)
+        self.assertIn("The owner prefers concise answers in Chinese.", injected_memory)
+        self.assertIn("memory_search:", system_prompt)
+        self.assertIn("memory_get:", system_prompt)
+
+    def test_self_model_memory_is_injected_across_all_contexts(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime, providers = self._make_memory_runtime(
+                workspace,
+                extractor_content='{"operations": []}',
+            )
+            runtime.session.upsert_memory_item(
+                scope_type=SELF_MEMORY_SCOPE[0],
+                scope_id=SELF_MEMORY_SCOPE[1],
+                memory_type="self_model",
+                content="VoidBot serves as the owner's coding assistant and should be explicit about its capability boundaries.",
+                conflict_key="self_model.core_identity",
+                confidence=0.98,
+            )
+            inbound = InboundMessageContext(
+                session_id="other-session",
+                raw_body="Who are you in this project?",
+                body_for_agent="Who are you in this project?",
+                actor_identity_status="unknown",
+                actor_user_id="guest-user",
+                actor_role="guest",
+                actor_external_id="guest-user",
+                actor_is_owner=False,
+            )
+
+            runtime.run_turn(inbound)
+
+        injected_memory = providers.last_messages[1]["content"]
+        self.assertIn("VoidBot serves as the owner's coding assistant", injected_memory)
+
+    def test_memory_extraction_persists_candidates_with_extractor_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            extractor_payload = json.dumps(
+                {
+                    "operations": [
+                        {
+                            "action": "upsert",
+                            "scope_type": "user",
+                            "scope_id": "owner",
+                            "memory_type": "constraint",
+                            "content": "Do not execute sudo automatically; ask first.",
+                            "conflict_key": "sudo-policy",
+                            "confidence": 0.94,
+                        },
+                        {
+                            "action": "upsert",
+                            "scope_type": "agent",
+                            "scope_id": str(workspace),
+                            "memory_type": "project_fact",
+                            "content": "Scripts should be written under /home/mcallzbl/Desktop/Scripts/ when requested.",
+                            "conflict_key": "script-path",
+                            "confidence": 0.88,
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            )
+            runtime, providers = self._make_memory_runtime(
+                workspace,
+                extractor_content=extractor_payload,
+            )
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="Remember that you should ask before sudo, and scripts belong on my desktop scripts folder.",
+                body_for_agent="Remember that you should ask before sudo, and scripts belong on my desktop scripts folder.",
+                actor_identity_status="owner",
+                actor_user_id="owner",
+                actor_role="owner",
+                actor_external_id="owner",
+                actor_is_owner=True,
+            )
+
+            runtime.run_turn(inbound)
+            items = runtime.session.list_memory_items(limit=10)
+
+        self.assertEqual(providers.extractor.calls, 1)
+        self.assertEqual(providers.extractor.timeout, 9)
+        contents = {item.content for item in items}
+        self.assertIn("Do not execute sudo automatically; ask first.", contents)
+        self.assertIn(
+            "Scripts should be written under /home/mcallzbl/Desktop/Scripts/ when requested.",
+            contents,
+        )
+
+    def test_memory_extraction_accepts_self_model_type(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            extractor_payload = json.dumps(
+                {
+                    "operations": [
+                        {
+                            "action": "upsert",
+                            "scope_type": SELF_MEMORY_SCOPE[0],
+                            "scope_id": SELF_MEMORY_SCOPE[1],
+                            "memory_type": "self_model",
+                            "content": "VoidBot should describe itself as a coding assistant that uses tools explicitly and admits uncertainty.",
+                            "conflict_key": "self_model.behavior_contract",
+                            "confidence": 0.96,
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+            runtime, _providers = self._make_memory_runtime(
+                workspace,
+                extractor_content=extractor_payload,
+            )
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="Remember your long-term role and behavior contract.",
+                body_for_agent="Remember your long-term role and behavior contract.",
+                actor_identity_status="owner",
+                actor_user_id="owner",
+                actor_role="owner",
+                actor_external_id="owner",
+                actor_is_owner=True,
+            )
+
+            runtime.run_turn(inbound)
+            items = runtime.session.list_memory_items(limit=None)
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].scope_type, SELF_MEMORY_SCOPE[0])
+        self.assertEqual(items[0].scope_id, SELF_MEMORY_SCOPE[1])
+        self.assertEqual(items[0].memory_type, "self_model")
+
+    def test_memory_review_prompt_includes_existing_related_memories(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime, providers = self._make_memory_runtime(
+                workspace,
+                extractor_content='{"operations": []}',
+            )
+            existing = runtime.session.upsert_memory_item(
+                scope_type="user",
+                scope_id="owner",
+                memory_type="user_profile",
+                content="The owner prefers to be called mcallzbl.",
+                conflict_key="user_profile.name",
+                confidence=0.9,
+                metadata={"source_kind": "user_directive"},
+            )
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="Remember to call me mcallzbl.",
+                body_for_agent="Remember to call me mcallzbl.",
+                actor_identity_status="owner",
+                actor_user_id="owner",
+                actor_role="owner",
+                actor_external_id="owner",
+                actor_is_owner=True,
+            )
+
+            runtime.run_turn(inbound)
+
+        prompt_text = providers.extractor.last_messages[1]["content"]
+        self.assertIn("Existing related memories:", prompt_text)
+        self.assertIn(f"\"id\": {existing.id}", prompt_text)
+        self.assertIn("The owner prefers to be called mcallzbl.", prompt_text)
+
+    def test_memory_review_updates_existing_memory_without_creating_duplicate(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime, _providers = self._make_memory_runtime(
+                workspace,
+                extractor_content='{"operations": []}',
+            )
+            existing = runtime.session.upsert_memory_item(
+                scope_type="user",
+                scope_id="owner",
+                memory_type="user_profile",
+                content="The owner prefers to be called Luna.",
+                conflict_key="user_profile.name",
+                confidence=0.8,
+            )
+            extractor_payload = json.dumps(
+                {
+                    "operations": [
+                        {
+                            "action": "upsert",
+                            "existing_id": existing.id,
+                            "scope_type": "user",
+                            "scope_id": "owner",
+                            "memory_type": "user_profile",
+                            "content": "The owner prefers to be called mcallzbl.",
+                            "conflict_key": "user_calling_name",
+                            "confidence": 0.97,
+                            "reason": "Same durable fact; update the existing preferred name memory.",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+            runtime, providers = self._make_memory_runtime(
+                workspace,
+                extractor_content=extractor_payload,
+            )
+            runtime.session.upsert_memory_item(
+                existing_id=existing.id,
+                scope_type=existing.scope_type,
+                scope_id=existing.scope_id,
+                memory_type=existing.memory_type,
+                content=existing.content,
+                conflict_key=existing.conflict_key,
+                confidence=existing.confidence,
+                metadata=existing.metadata,
+            )
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="Remember that my preferred name is mcallzbl.",
+                body_for_agent="Remember that my preferred name is mcallzbl.",
+                actor_identity_status="owner",
+                actor_user_id="owner",
+                actor_role="owner",
+                actor_external_id="owner",
+                actor_is_owner=True,
+            )
+
+            result = runtime.run_turn(inbound)
+            items = runtime.session.list_memory_items(limit=None)
+
+        self.assertEqual(providers.extractor.calls, 1)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].id, existing.id)
+        self.assertEqual(items[0].content, "The owner prefers to be called mcallzbl.")
+        self.assertEqual(items[0].conflict_key, "user_profile.preferred_name")
+        self.assertEqual(result.runtime_events[-1]["stored_count"], 1)
+
+    def test_memory_review_ignores_time_sensitive_news_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            extractor_payload = json.dumps(
+                {
+                    "operations": [
+                        {
+                            "action": "upsert",
+                            "scope_type": "agent",
+                            "scope_id": str(workspace),
+                            "memory_type": "project_fact",
+                            "content": "今日新闻包含国际要闻、欧盟动态、中国相关、美国内政等内容。",
+                            "conflict_key": "today_news_summary",
+                            "confidence": 0.96,
+                            "metadata": {
+                                "stability": "volatile",
+                                "source_kind": "summary",
+                            },
+                            "reason": "This was extracted from the current turn.",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+            runtime, _providers = self._make_memory_runtime(
+                workspace,
+                extractor_content=extractor_payload,
+            )
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="总结一下今天新闻。",
+                body_for_agent="总结一下今天新闻。",
+                actor_identity_status="owner",
+                actor_user_id="owner",
+                actor_role="owner",
+                actor_external_id="owner",
+                actor_is_owner=True,
+            )
+
+            result = runtime.run_turn(inbound)
+            items = runtime.session.list_memory_items(limit=10)
+
+        self.assertEqual(items, [])
+        self.assertEqual(result.runtime_events[-1]["stored_count"], 0)
+        self.assertEqual(result.runtime_events[-1]["ignored_count"], 1)
+
+    def test_memory_extraction_timeout_does_not_abort_main_reply(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime, providers = self._make_memory_runtime(
+                workspace,
+                extractor_content='{"items": []}',
+                raises_timeout=True,
+            )
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="Remember this preference.",
+                body_for_agent="Remember this preference.",
+                actor_identity_status="owner",
+                actor_user_id="owner",
+                actor_role="owner",
+                actor_external_id="owner",
+                actor_is_owner=True,
+            )
+
+            result = runtime.run_turn(inbound)
+            items = runtime.session.list_memory_items(limit=10)
+
+        self.assertEqual(result.reply, "I checked the workspace with model-one.")
+        self.assertEqual(providers.extractor.calls, 1)
+        self.assertEqual(items, [])
+
+    def test_runtime_event_callback_receives_tool_and_memory_events(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime, _providers = self._make_memory_runtime(
+                workspace,
+                extractor_content='{"items": []}',
+            )
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="Inspect the repo and remember stable facts.",
+                body_for_agent="Inspect the repo and remember stable facts.",
+                actor_identity_status="owner",
+                actor_user_id="owner",
+                actor_role="owner",
+                actor_external_id="owner",
+                actor_is_owner=True,
+            )
+            seen_events: list[dict] = []
+
+            result = runtime.run_turn(inbound, event_callback=seen_events.append)
+
+        self.assertGreaterEqual(len(seen_events), 3)
+        self.assertEqual(seen_events[0]["type"], "tool")
+        self.assertEqual(seen_events[0]["tool_name"], "list_dir")
+        self.assertEqual(seen_events[1]["type"], "memory")
+        self.assertEqual(seen_events[1]["phase"], "start")
+        self.assertEqual(seen_events[-1]["type"], "memory")
+        self.assertEqual(seen_events[-1]["phase"], "complete")
+        self.assertEqual(result.runtime_events, seen_events)
+
+    def test_session_store_can_export_all_memory_items(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            runtime, _providers = self._make_memory_runtime(
+                workspace,
+                extractor_content='{"items": []}',
+            )
+            runtime.session.upsert_memory_item(
+                scope_type="user",
+                scope_id="owner",
+                memory_type="preference",
+                content="The owner prefers Chinese.",
+                conflict_key="lang-pref",
+                confidence=0.9,
+            )
+            runtime.session.upsert_memory_item(
+                scope_type="agent",
+                scope_id=str(workspace),
+                memory_type="project_fact",
+                content="Scripts belong under /home/mcallzbl/Desktop/Scripts/.",
+                conflict_key="script-path",
+                confidence=0.85,
+            )
+
+            payload = runtime.session.export_memory_items()
+
+        self.assertEqual(payload["memory_count"], 2)
+        self.assertEqual(len(payload["memory_items"]), 2)
+        contents = {item["content"] for item in payload["memory_items"]}
+        self.assertIn("The owner prefers Chinese.", contents)
+        self.assertIn(
+            "Scripts belong under /home/mcallzbl/Desktop/Scripts/.",
+            contents,
+        )
 
     def test_session_history_is_isolated_by_session_id(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

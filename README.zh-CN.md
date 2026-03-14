@@ -168,6 +168,7 @@ voidbot identity bind-owner --channel qq --external-id YOUR_QQ_EXTERNAL_ID
 ```bash
 voidbot data dump
 voidbot data dump --session-id main
+voidbot data export-memory
 ```
 
 常用 `make` 目标：
@@ -207,6 +208,11 @@ voidbot data dump --session-id main
 - `context_compact_threshold_ratio`：触发上下文压缩的阈值
 - `context_safety_margin_tokens`：输入预算的保守余量
 - `context_compaction_max_rounds`：单次进入模型前最多做几轮压缩
+- `memory.enabled`：是否开启长期记忆提取与召回
+- `memory.extraction_provider_id`：开启记忆时必填，必须指向一个已配置的 provider id
+- `memory.extraction_timeout_seconds`：记忆提取请求专用超时秒数
+- `memory.retrieval_limit`：每次注入或搜索返回的最大记忆条数
+- `memory.max_injected_chars`：注入模型上下文的记忆总字符上限
 
 渠道相关字段：
 
@@ -245,6 +251,115 @@ voidbot data dump --session-id main
 - `/use <id>` 只切换当前 session
 - `/whoami` 查看当前这条消息对应的身份解析结果
 - 当前选择会写入 SQLite 的 session 元数据
+
+## 长期记忆
+
+VoidBot 现在提供一层首版长期记忆能力，叠加在已有的会话历史和压缩摘要之上。
+
+设计方式：
+
+- 会话历史仍然负责短期连续性
+- `session_compactions` 仍然只存储会话压缩摘要
+- 长期记忆单独存储在 SQLite 的 `memory_items` 表中
+- 记忆作用域分为 `self`、`agent`、`user`、`session`
+
+开启记忆后：
+
+- VoidBot 会在当前轮开始前，把召回到的稳定记忆作为额外 `system` 消息注入
+- 模型可以主动调用 `memory_search` 和 `memory_get`
+- 当前轮结束后，VoidBot 会调用配置好的记忆提取 provider，提取候选长期记忆，再做校验与落库
+
+### 配置
+
+建议增加独立的 `memory` 配置块：
+
+```json
+{
+  "memory": {
+    "enabled": true,
+    "extraction_provider_id": "8",
+    "extraction_timeout_seconds": 20,
+    "retrieval_limit": 5,
+    "max_injected_chars": 2400
+  }
+}
+```
+
+规则：
+
+- `memory.enabled = true` 时必须配置 `memory.extraction_provider_id`
+- `memory.extraction_provider_id` 必须对应 `providers[]` 里真实存在的 id
+- 更推荐使用一个更便宜的小模型作为提取器，例如 8B 级别模型
+
+### 推荐的多 Provider 方案
+
+可以让一个主模型负责正常 agent 循环，再让一个更小的模型专门做记忆提取：
+
+```json
+{
+  "default_provider": "1",
+  "providers": [
+    {
+      "id": "1",
+      "preset": "zhipu_coding_plan",
+      "api_key": "YOUR_MAIN_KEY",
+      "model": "glm-4.7"
+    },
+    {
+      "id": "8",
+      "preset": "custom_openai_compatible",
+      "api_key": "YOUR_MEMORY_KEY",
+      "api_base": "http://localhost:11434/v1",
+      "model": "qwen-memory-8b",
+      "label": "Memory Extractor 8B"
+    }
+  ],
+  "memory": {
+    "enabled": true,
+    "extraction_provider_id": "8",
+    "extraction_timeout_seconds": 20
+  }
+}
+```
+
+### 记忆工具
+
+开启记忆后，运行时会额外注册：
+
+- `memory_search`：搜索与当前请求相关的长期记忆
+- `memory_get`：查看 `memory_search` 返回的某条记忆详情
+
+### 导出
+
+您现在可以通过下面两个接口导出全部长期记忆：
+
+```bash
+voidbot data export-memory
+```
+
+或者通过 gateway：
+
+```text
+GET /v1/memory/export
+```
+
+### 会存什么
+
+提取器预期会生成这类更稳定、更值得保留的信息：
+
+- 偏好
+- 约束
+- 纠正
+- 目标
+- 项目事实
+- 自我认知
+- 决策
+- 待办
+- 用户画像
+
+像 API Key、密码、Cookie、Token 这类敏感信息会被过滤，不应该进入长期记忆。
+
+其中 `self_model` 会写入固定作用域 `self:voidbot`，用于保存智能体自己的长期身份、角色、能力边界和行为契约。这类记忆会跨用户、跨 session、跨当前工作区上下文生效。
 
 ## 身份绑定
 

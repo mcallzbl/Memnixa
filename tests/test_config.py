@@ -206,6 +206,14 @@ class ConfigLoadingTests(unittest.TestCase):
 
         self.assertEqual(example["jina_api_key"], "YOUR_JINA_API_KEY")
 
+    def test_example_config_includes_memory_settings(self) -> None:
+        example = build_example_config()
+
+        self.assertIn("memory", example)
+        self.assertEqual(example["memory"]["enabled"], False)
+        self.assertEqual(example["memory"]["extraction_provider_id"], "2")
+        self.assertEqual(example["memory"]["extraction_timeout_seconds"], 20)
+
     def test_load_config_reads_jina_api_key_from_environment(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             config_path = Path(temp_dir) / "config.json"
@@ -228,6 +236,103 @@ class ConfigLoadingTests(unittest.TestCase):
                 config = load_config(config_path)
 
         self.assertEqual(config.jina_api_key, "jina-env-key")
+
+    def test_memory_enabled_requires_extraction_provider_id(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "default_provider": "1",
+                        "providers": [
+                            {
+                                "id": "1",
+                                "preset": "openai_chatgpt",
+                                "api_key": "test-key",
+                            }
+                        ],
+                        "memory": {
+                            "enabled": True,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "memory.extraction_provider_id is required",
+            ):
+                load_config(config_path)
+
+    def test_memory_enabled_requires_valid_extraction_provider_id(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "default_provider": "1",
+                        "providers": [
+                            {
+                                "id": "1",
+                                "preset": "openai_chatgpt",
+                                "api_key": "test-key",
+                            }
+                        ],
+                        "memory": {
+                            "enabled": True,
+                            "extraction_provider_id": "9",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "memory.extraction_provider_id refers to unknown provider",
+            ):
+                load_config(config_path)
+
+    def test_memory_enabled_loads_extraction_provider_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "default_provider": "1",
+                        "providers": [
+                            {
+                                "id": "1",
+                                "preset": "openai_chatgpt",
+                                "api_key": "main-key",
+                            },
+                            {
+                                "id": "8",
+                                "preset": "custom_openai_compatible",
+                                "api_key": "memory-key",
+                                "api_base": "http://localhost:11434/v1",
+                                "model": "qwen-memory-8b",
+                            },
+                        ],
+                        "memory": {
+                            "enabled": True,
+                            "extraction_provider_id": "8",
+                            "extraction_timeout_seconds": 12,
+                            "retrieval_limit": 7,
+                            "max_injected_chars": 3200,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config = load_config(config_path)
+
+        self.assertTrue(config.memory.enabled)
+        self.assertEqual(config.memory.extraction_provider_id, "8")
+        self.assertEqual(config.memory.extraction_timeout_seconds, 12)
+        self.assertEqual(config.memory.retrieval_limit, 7)
+        self.assertEqual(config.memory.max_injected_chars, 3200)
 
 
 if __name__ == "__main__":

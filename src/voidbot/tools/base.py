@@ -94,6 +94,11 @@ class ToolRegistry:
     def register(self, tool: Tool) -> None:
         self._tools[tool.name] = tool
 
+    def copy(self) -> "ToolRegistry":
+        clone = ToolRegistry()
+        clone._tools = dict(self._tools)
+        return clone
+
     def schemas(self) -> list[dict[str, Any]]:
         return [tool.schema() for tool in self._tools.values()]
 

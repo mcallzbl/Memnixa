@@ -44,6 +44,10 @@ class GatewayClient:
         }
         return self._request("POST", "/v1/agent/run", payload)
 
+    def export_memory(self) -> dict[str, Any]:
+        """Export all long-term memory items from the gateway."""
+        return self._request("GET", "/v1/memory/export")
+
     def _request(
         self,
         method: str,

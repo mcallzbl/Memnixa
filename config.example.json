@@ -35,6 +35,13 @@
   "gateway_port": 8787,
   "gateway_url": "http://127.0.0.1:8787",
   "cli_via": "local",
+  "memory": {
+    "enabled": false,
+    "extraction_provider_id": "2",
+    "extraction_timeout_seconds": 20,
+    "retrieval_limit": 5,
+    "max_injected_chars": 2400
+  },
   "channels": {
     "feishu": {
       "enabled": false,

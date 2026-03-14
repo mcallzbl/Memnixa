@@ -139,9 +139,8 @@ class TerminalUI:
         label = t("ui.busy.local") if self.via != "gateway" else t("ui.busy.gateway")
         return self.console.status(f"[#9ece6a]{label}[/#9ece6a]", spinner=spinner)
 
-    def render_turn(self, user_message: str, result: dict) -> None:
-        """Render one full turn."""
-        self._apply_result_state(result)
+    def render_user_message(self, user_message: str) -> None:
+        """Render the user message panel."""
         self.console.print()
         self.console.print(
             Panel(
@@ -152,8 +151,35 @@ class TerminalUI:
             )
         )
 
-        for index, event in enumerate(result.get("tool_events") or [], start=1):
-            self.console.print(_render_tool_event(event, index))
+    def render_stream_event(self, event: dict) -> None:
+        """Render one runtime event immediately."""
+        rendered = _render_runtime_event(event)
+        if rendered is not None:
+            self.console.print(rendered)
+
+    def render_turn(
+        self,
+        user_message: str,
+        result: dict,
+        *,
+        render_user_message: bool = True,
+        render_tool_events: bool = True,
+        render_runtime_events: bool = True,
+    ) -> None:
+        """Render one full turn."""
+        self._apply_result_state(result)
+        if render_user_message:
+            self.render_user_message(user_message)
+
+        if render_tool_events:
+            for index, event in enumerate(result.get("tool_events") or [], start=1):
+                self.console.print(_render_tool_event(event, index))
+
+        if render_runtime_events:
+            for event in result.get("runtime_events") or []:
+                rendered = _render_runtime_event(event)
+                if rendered is not None:
+                    self.console.print(rendered)
 
         reply_text = str(result.get("reply") or "")
         self.console.print(
@@ -209,7 +235,7 @@ def run_terminal_loop(
     via: str,
     config: AppConfig | None,
     gateway_url: str | None,
-    execute: Callable[[str], dict],
+    execute: Callable[[str, Callable[[dict], None] | None], dict],
 ) -> None:
     """Run the interactive terminal loop."""
     ui = TerminalUI.create(via=via, config=config, gateway_url=gateway_url)
@@ -227,9 +253,16 @@ def run_terminal_loop(
             continue
         if user_message.lower() in {"exit", "quit"}:
             break
+        ui.render_user_message(user_message)
         with ui.busy():
-            result = execute(user_message)
-        ui.render_turn(user_message, result)
+            result = execute(user_message, ui.render_stream_event)
+        ui.render_turn(
+            user_message,
+            result,
+            render_user_message=False,
+            render_tool_events=False,
+            render_runtime_events=False,
+        )
 
 
 def render_single_turn(
@@ -298,3 +331,27 @@ def _build_reply_subtitle(result: dict) -> str:
         f"{t('reply.model', value=model)} · "
         f"{t('reply.run', value=result.get('run_id'))}"
     )
+
+
+def _render_runtime_event(event: dict) -> Panel | Text | None:
+    event_type = str(event.get("type") or "").strip().lower()
+    if event_type == "tool":
+        return _render_tool_event(event, int(event.get("tool_index") or 1))
+    if event_type != "memory":
+        return None
+    phase = str(event.get("phase") or "info").strip().lower()
+    style_map = {
+        "start": "#7aa2f7",
+        "complete": "#9ece6a",
+        "skipped": "#e0af68",
+        "error": "#f7768e",
+    }
+    icon_map = {
+        "start": "memory:start",
+        "complete": "memory:done",
+        "skipped": "memory:skip",
+        "error": "memory:error",
+    }
+    prefix = icon_map.get(phase, "memory")
+    message = str(event.get("message") or "memory event")
+    return Text(f"[{prefix}] {message}", style=style_map.get(phase, "#9aa5ce"))

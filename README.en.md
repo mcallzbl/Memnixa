@@ -170,6 +170,7 @@ So once you bind a Feishu or QQ direct-message identity to the owner, the local 
 ```bash
 voidbot data dump
 voidbot data dump --session-id main
+voidbot data export-memory
 ```
 
 Common `make` targets:
@@ -209,6 +210,11 @@ Key fields:
 - `context_compact_threshold_ratio`: threshold that triggers compaction
 - `context_safety_margin_tokens`: conservative input headroom
 - `context_compaction_max_rounds`: maximum preflight compaction rounds
+- `memory.enabled`: enable long-term memory extraction and retrieval
+- `memory.extraction_provider_id`: required when memory is enabled; must point to a valid configured provider id
+- `memory.extraction_timeout_seconds`: dedicated timeout for the memory extraction call
+- `memory.retrieval_limit`: maximum number of memory hits injected or returned per search
+- `memory.max_injected_chars`: maximum characters injected from recalled memory into the model context
 
 Channel fields:
 
@@ -247,6 +253,116 @@ Inside a conversation:
 - `/use <id>` switches only the current session
 - `/whoami` shows the identity resolution result for the current message
 - The selected provider id is stored in SQLite session metadata
+
+## Long-Term Memory
+
+VoidBot now supports a first-pass long-term memory layer on top of the existing
+session history and compaction summary.
+
+Design:
+
+- Session history remains the source of short-term continuity
+- `session_compactions` still store compacted session summaries only
+- Long-term memory is stored separately in SQLite `memory_items`
+- Memory is scoped by `self`, `agent`, `user`, or `session`
+
+When memory is enabled:
+
+- VoidBot injects recalled durable memory as an extra system message before the active turn
+- The model can actively call `memory_search` and `memory_get`
+- After a turn finishes, VoidBot calls the configured memory extraction provider to propose durable facts, then validates and stores them
+
+### Config
+
+Add a dedicated memory block:
+
+```json
+{
+  "memory": {
+    "enabled": true,
+    "extraction_provider_id": "8",
+    "extraction_timeout_seconds": 20,
+    "retrieval_limit": 5,
+    "max_injected_chars": 2400
+  }
+}
+```
+
+Rules:
+
+- `memory.enabled = true` requires `memory.extraction_provider_id`
+- `memory.extraction_provider_id` must match a real id in `providers[]`
+- It is recommended to use a cheaper small model, such as an 8B-class model, as the extractor provider
+
+### Suggested Multi-Provider Setup
+
+Use one main model for the normal agent loop and one smaller model for memory extraction:
+
+```json
+{
+  "default_provider": "1",
+  "providers": [
+    {
+      "id": "1",
+      "preset": "zhipu_coding_plan",
+      "api_key": "YOUR_MAIN_KEY",
+      "model": "glm-4.7"
+    },
+    {
+      "id": "8",
+      "preset": "custom_openai_compatible",
+      "api_key": "YOUR_MEMORY_KEY",
+      "api_base": "http://localhost:11434/v1",
+      "model": "qwen-memory-8b",
+      "label": "Memory Extractor 8B"
+    }
+  ],
+  "memory": {
+    "enabled": true,
+    "extraction_provider_id": "8",
+    "extraction_timeout_seconds": 20
+  }
+}
+```
+
+### Memory Tools
+
+When memory is enabled, the runtime registers:
+
+- `memory_search`: search durable memories relevant to the current request
+- `memory_get`: inspect one memory item returned by `memory_search`
+
+### Export
+
+You can export all stored long-term memory items through either interface:
+
+```bash
+voidbot data export-memory
+```
+
+Or through the gateway:
+
+```text
+GET /v1/memory/export
+```
+
+### What Gets Stored
+
+The extractor is expected to produce durable facts such as:
+
+- preferences
+- constraints
+- corrections
+- goals
+- project facts
+- self-model facts
+- decisions
+- todos
+- user profile details
+
+Sensitive data such as API keys, passwords, cookies, and tokens are filtered and should not be stored as memory items.
+
+The `self_model` type is stored under the fixed scope `self:voidbot`. Use it for the agent's stable identity, role, capability boundaries, and long-lived behavior contract. It applies across users, sessions, and workspaces.
 
 ## Identity Binding
 

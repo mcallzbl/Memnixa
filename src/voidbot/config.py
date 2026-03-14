@@ -141,6 +141,33 @@ class ChannelsConfig:
         )
 
 
+@dataclass(slots=True)
+class MemoryConfig:
+    """Long-term memory configuration."""
+
+    enabled: bool = False
+    extraction_provider_id: str | None = None
+    extraction_timeout_seconds: int = 20
+    retrieval_limit: int = 5
+    max_injected_chars: int = 2400
+
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any] | None) -> "MemoryConfig":
+        payload = data or {}
+        provider_id = payload.get("extraction_provider_id")
+        return cls(
+            enabled=bool(payload.get("enabled", False)),
+            extraction_provider_id=(
+                str(provider_id).strip() if provider_id not in (None, "") else None
+            ),
+            extraction_timeout_seconds=max(
+                1, int(payload.get("extraction_timeout_seconds") or 20)
+            ),
+            retrieval_limit=max(1, int(payload.get("retrieval_limit") or 5)),
+            max_injected_chars=max(256, int(payload.get("max_injected_chars") or 2400)),
+        )
+
+
 def build_example_config() -> dict[str, Any]:
     """Return the built-in example config template."""
     return {
@@ -208,6 +235,13 @@ def build_example_config() -> dict[str, Any]:
                 "app_id": "YOUR_QQ_APP_ID",
                 "secret": "YOUR_QQ_SECRET",
             },
+        },
+        "memory": {
+            "enabled": False,
+            "extraction_provider_id": "2",
+            "extraction_timeout_seconds": 20,
+            "retrieval_limit": 5,
+            "max_injected_chars": 2400,
         },
     }
 
@@ -343,6 +377,7 @@ class AppConfig:
     gateway_url: str | None = None
     cli_via: str = "local"
     channels: ChannelsConfig = field(default_factory=ChannelsConfig)
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> "AppConfig":
@@ -362,6 +397,17 @@ class AppConfig:
             api_key = str(data.get("api_key") or "")
             api_base = str(data["api_base"]) if data.get("api_base") else None
             model = str(data["model"]) if data.get("model") else None
+        memory = MemoryConfig.from_mapping(data.get("memory"))
+        if memory.enabled:
+            if not memory.extraction_provider_id:
+                raise ValueError(
+                    "memory.extraction_provider_id is required when memory.enabled is true"
+                )
+            cls._require_provider(
+                provider_list or cls._parse_provider_list(data),
+                memory.extraction_provider_id,
+                field_name="memory.extraction_provider_id",
+            )
 
         database_value = (
             data.get("database_path")
@@ -408,6 +454,7 @@ class AppConfig:
             gateway_url=str(data["gateway_url"]) if data.get("gateway_url") else None,
             cli_via=str(data.get("cli_via") or "local"),
             channels=ChannelsConfig.from_mapping(data.get("channels")),
+            memory=memory,
         )
 
     @staticmethod
@@ -434,6 +481,26 @@ class AppConfig:
         if not providers:
             raise ValueError("at least one provider must be configured")
         return providers[0]
+
+    @staticmethod
+    def _require_provider(
+        providers: list[ProviderConfig],
+        provider_id: str,
+        *,
+        field_name: str,
+    ) -> ProviderConfig:
+        if not providers:
+            raise ValueError(
+                f"{field_name} requires at least one configured provider"
+            )
+        for provider in providers:
+            if provider.id == str(provider_id):
+                return provider
+        available = ", ".join(provider.id for provider in providers)
+        raise ValueError(
+            f"{field_name} refers to unknown provider '{provider_id}', "
+            f"expected one of: {available}"
+        )
 
     @property
     def storage_path(self) -> Path:

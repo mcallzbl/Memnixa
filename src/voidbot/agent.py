@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-from typing import Any
+import logging
+from typing import Any, Callable
 
 from voidbot.config import AppConfig
 from voidbot.context import ContextBuilder
@@ -17,12 +18,27 @@ from voidbot.context_window import (
 )
 from voidbot.gateway.messages import InboundMessageContext
 from voidbot.i18n import t
+from voidbot.memory import (
+    ALWAYS_INJECT_MEMORY_TYPES,
+    MemoryCandidate,
+    build_memory_context,
+    build_memory_extraction_messages,
+    collect_memory_review_items,
+    is_likely_volatile_memory,
+    parse_memory_candidates,
+    resolve_allowed_memory_scopes,
+    should_extract_memory,
+)
 from voidbot.models import LLMResponse, RunTurnResult
 from voidbot.providers.manager import ProviderManager
 from voidbot.providers.registry import get_provider_spec
 from voidbot.runtime_env import detect_runtime_execution
 from voidbot.session import SessionState, SessionStore
 from voidbot.tools.base import ToolRegistry
+from voidbot.tools.memory import GetMemoryTool, SearchMemoryTool
+
+LOGGER = logging.getLogger(__name__)
+RuntimeEventCallback = Callable[[dict[str, Any]], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +61,12 @@ class AgentRuntime:
     tools: ToolRegistry
     context_builder: ContextBuilder
 
-    def run_turn(self, inbound: InboundMessageContext) -> RunTurnResult:
+    def run_turn(
+        self,
+        inbound: InboundMessageContext,
+        *,
+        event_callback: RuntimeEventCallback | None = None,
+    ) -> RunTurnResult:
         """Run one user turn through the tool loop."""
         session_state = self.session.ensure_session(
             inbound.session_id,
@@ -77,7 +98,8 @@ class AgentRuntime:
             f"{provider_description['label']} / "
             f"{provider_description['model']}"
         )
-        tool_summaries = self.tools.summaries()
+        turn_tools = self._build_turn_tools(inbound)
+        tool_summaries = turn_tools.summaries()
         provider = self.providers.build(active_provider_id)
         prepared = self._prepare_context(
             inbound=inbound,
@@ -86,6 +108,7 @@ class AgentRuntime:
             provider_summary=provider_summary,
             limits=limits,
             tool_summaries=tool_summaries,
+            tools=turn_tools,
         )
 
         self.session.append(
@@ -102,6 +125,7 @@ class AgentRuntime:
         )
 
         tool_events: list[dict[str, Any]] = []
+        runtime_events: list[dict[str, Any]] = []
         final_reply = "No reply produced."
         iteration = 0
         messages = [dict(item) for item in prepared.messages]
@@ -112,7 +136,7 @@ class AgentRuntime:
             estimated_for_iteration = self._estimate_prompt_tokens(
                 provider,
                 messages,
-                self.tools.schemas(),
+                turn_tools.schemas(),
             )
             self.session.update_context_metrics(
                 inbound.session_id,
@@ -122,7 +146,7 @@ class AgentRuntime:
                 ),
             )
 
-            response = provider.chat(messages=messages, tools=self.tools.schemas())
+            response = provider.chat(messages=messages, tools=turn_tools.schemas())
             actual_prompt_tokens = self._extract_actual_prompt_tokens(response)
             self.session.update_context_metrics(
                 inbound.session_id,
@@ -175,7 +199,7 @@ class AgentRuntime:
                 break
 
             for tool_call in response.tool_calls:
-                result = self.tools.execute(tool_call.name, tool_call.arguments)
+                result = turn_tools.execute(tool_call.name, tool_call.arguments)
                 tool_event = {
                     "tool_name": tool_call.name,
                     "arguments": tool_call.arguments,
@@ -186,13 +210,22 @@ class AgentRuntime:
                     "run_id": inbound.run_id,
                 }
                 tool_events.append(tool_event)
+                self._emit_runtime_event(
+                    runtime_events,
+                    event_callback,
+                    {
+                        "type": "tool",
+                        "tool_index": len(tool_events),
+                        **tool_event,
+                    },
+                )
                 tool_message = {
                     "role": "tool",
                     "tool_call_id": tool_call.id,
                     "name": tool_call.name,
                     "run_id": inbound.run_id,
                     "provider_id": active_provider_id,
-                    "content": self.tools.stringify_result(
+                    "content": turn_tools.stringify_result(
                         tool_call.name,
                         tool_call.arguments,
                         result,
@@ -205,10 +238,32 @@ class AgentRuntime:
                 f"Stopped after reaching max_iterations={self.config.max_iterations}."
             )
 
+        try:
+            self._extract_and_store_memory(
+                inbound=inbound,
+                reply=final_reply,
+                tool_events=tool_events,
+                runtime_events=runtime_events,
+                event_callback=event_callback,
+            )
+        except Exception as exc:
+            LOGGER.warning("memory extraction skipped due to error: %s", exc)
+            self._emit_runtime_event(
+                runtime_events,
+                event_callback,
+                {
+                    "type": "memory",
+                    "phase": "error",
+                    "message": str(exc),
+                    "error_type": type(exc).__name__,
+                },
+            )
+
         return RunTurnResult(
             reply=final_reply,
             iterations=iteration,
             tool_events=tool_events,
+            runtime_events=runtime_events,
             provider_id=provider_description["id"],
             provider_label=provider_description["label"],
             model_name=provider.model_name,
@@ -250,6 +305,7 @@ class AgentRuntime:
         provider_summary: str,
         limits: ContextWindowResolution,
         tool_summaries: list[str],
+        tools: ToolRegistry,
     ) -> PreparedContext:
         rounds = 0
         messages = self._rebuild_messages(
@@ -260,7 +316,7 @@ class AgentRuntime:
         estimated_tokens = self._estimate_prompt_tokens(
             provider,
             messages,
-            self.tools.schemas(),
+            tools.schemas(),
         )
         self.session.update_context_metrics(
             inbound.session_id,
@@ -292,7 +348,7 @@ class AgentRuntime:
             estimated_tokens = self._estimate_prompt_tokens(
                 provider,
                 messages,
-                self.tools.schemas(),
+                tools.schemas(),
             )
             self.session.update_context_metrics(
                 inbound.session_id,
@@ -307,6 +363,19 @@ class AgentRuntime:
             estimated_prompt_tokens=estimated_tokens,
         )
 
+    def _build_turn_tools(self, inbound: InboundMessageContext) -> ToolRegistry:
+        registry = self.tools.copy()
+        if self.config.memory.enabled:
+            registry.register(
+                SearchMemoryTool(
+                    session=self.session,
+                    config=self.config,
+                    inbound=inbound,
+                )
+            )
+            registry.register(GetMemoryTool(session=self.session))
+        return registry
+
     def _rebuild_messages(
         self,
         *,
@@ -316,13 +385,227 @@ class AgentRuntime:
     ) -> list[dict[str, Any]]:
         history = self.session.load_active_history(session_id=inbound.session_id)
         compaction_summary = self.session.load_compaction_summary(inbound.session_id)
+        memory_context = self._build_memory_context(inbound)
         return self.context_builder.build_messages(
             history,
             inbound,
             tool_summaries,
             provider_summary,
             compaction_summary=compaction_summary,
+            memory_context=memory_context,
         )
+
+    def _build_memory_context(self, inbound: InboundMessageContext) -> str | None:
+        if not self.config.memory.enabled:
+            return None
+        scopes = resolve_allowed_memory_scopes(inbound=inbound, config=self.config)
+        stable_items = self.session.list_memory_items(
+            scopes=scopes,
+            memory_types=sorted(ALWAYS_INJECT_MEMORY_TYPES),
+            limit=6,
+        )
+        relevant_items = self.session.search_memory(
+            inbound.body_for_agent,
+            scopes=scopes,
+            limit=self.config.memory.retrieval_limit,
+        )
+        stable_ids = {item.id for item in stable_items}
+        filtered_relevant = [
+            item for item in relevant_items if int(item.get("id") or 0) not in stable_ids
+        ]
+        return build_memory_context(
+            stable_items=stable_items,
+            relevant_items=filtered_relevant,
+            max_chars=self.config.memory.max_injected_chars,
+        )
+
+    def _extract_and_store_memory(
+        self,
+        *,
+        inbound: InboundMessageContext,
+        reply: str,
+        tool_events: list[dict[str, Any]],
+        runtime_events: list[dict[str, Any]],
+        event_callback: RuntimeEventCallback | None,
+    ) -> None:
+        if not self.config.memory.enabled:
+            return
+        if not should_extract_memory(inbound, reply):
+            return
+        extractor_provider_id = self.config.memory.extraction_provider_id
+        if not extractor_provider_id:
+            return
+        allowed_scopes = resolve_allowed_memory_scopes(inbound=inbound, config=self.config)
+        existing_items = self._collect_existing_memory_review_items(
+            inbound=inbound,
+            reply=reply,
+            allowed_scopes=allowed_scopes,
+        )
+        extractor = self.providers.build(extractor_provider_id)
+        if hasattr(extractor, "timeout"):
+            extractor.timeout = self.config.memory.extraction_timeout_seconds
+        self._emit_runtime_event(
+            runtime_events,
+            event_callback,
+            {
+                "type": "memory",
+                "phase": "start",
+                "provider_id": extractor_provider_id,
+                "model_name": getattr(extractor, "model_name", None),
+                "timeout_seconds": self.config.memory.extraction_timeout_seconds,
+                "message": (
+                    "Starting memory extraction with provider "
+                    f"{extractor_provider_id}"
+                    + (
+                        f" / {extractor.model_name}"
+                        if getattr(extractor, "model_name", None)
+                        else ""
+                    )
+                    + (
+                        f" (timeout={self.config.memory.extraction_timeout_seconds}s)."
+                    )
+                ),
+            },
+        )
+        extraction_messages = build_memory_extraction_messages(
+            inbound=inbound,
+            reply=reply,
+            tool_events=tool_events,
+            allowed_scopes=allowed_scopes,
+            existing_items=existing_items,
+        )
+        response = extractor.chat(messages=extraction_messages, tools=None)
+        if response.finish_reason == "error":
+            LOGGER.warning(
+                "memory extraction provider %s returned error: %s",
+                extractor_provider_id,
+                response.content or "(empty error)",
+            )
+            self._emit_runtime_event(
+                runtime_events,
+                event_callback,
+                {
+                    "type": "memory",
+                    "phase": "error",
+                    "provider_id": extractor_provider_id,
+                    "model_name": getattr(extractor, "model_name", None),
+                    "timeout_seconds": self.config.memory.extraction_timeout_seconds,
+                    "message": response.content or "Memory extraction failed.",
+                },
+            )
+            return
+        candidates = parse_memory_candidates(
+            response,
+            allowed_scope_ids=set(allowed_scopes),
+            existing_memory_ids={item.id for item in existing_items if int(item.id) > 0},
+        )
+        stored_count = 0
+        ignored_count = 0
+        for candidate in candidates:
+            if candidate.action != "upsert":
+                ignored_count += 1
+                continue
+            if not self._should_store_memory_candidate(candidate):
+                ignored_count += 1
+                continue
+            metadata = dict(candidate.metadata or {})
+            metadata["extractor_provider_id"] = extractor_provider_id
+            if inbound.actor_user_id:
+                metadata["actor_user_id"] = inbound.actor_user_id
+            if candidate.reason:
+                metadata["review_reason"] = candidate.reason
+            self.session.upsert_memory_item(
+                existing_id=candidate.existing_id,
+                scope_type=candidate.scope_type,
+                scope_id=candidate.scope_id,
+                memory_type=candidate.memory_type,
+                content=candidate.content,
+                conflict_key=candidate.conflict_key,
+                source_session_id=inbound.session_id,
+                source_message_id=inbound.message_id,
+                confidence=candidate.confidence,
+                metadata=metadata,
+            )
+            stored_count += 1
+        self._emit_runtime_event(
+            runtime_events,
+            event_callback,
+            {
+                "type": "memory",
+                "phase": "complete",
+                "provider_id": extractor_provider_id,
+                "model_name": getattr(extractor, "model_name", None),
+                "candidate_count": len(candidates),
+                "stored_count": stored_count,
+                "ignored_count": ignored_count,
+                "message": (
+                    "Memory extraction finished: "
+                    f"{stored_count} stored / {ignored_count} ignored / {len(candidates)} candidate(s)."
+                ),
+            },
+        )
+
+    def _collect_existing_memory_review_items(
+        self,
+        *,
+        inbound: InboundMessageContext,
+        reply: str,
+        allowed_scopes: list[tuple[str, str]],
+    ) -> list[Any]:
+        recent_items = self.session.list_memory_items(
+            scopes=allowed_scopes,
+            limit=8,
+        )
+        search_queries = [inbound.body_for_agent.strip(), (reply or "").strip()]
+        searched_items: list[dict[str, Any]] = []
+        for query in search_queries:
+            if not query:
+                continue
+            searched_items.extend(
+                self.session.search_memory(
+                    query[:240],
+                    scopes=allowed_scopes,
+                    limit=6,
+                    mark_recalled=False,
+                )
+            )
+        return collect_memory_review_items(
+            recent_items=recent_items,
+            searched_items=searched_items,
+        )
+
+    @staticmethod
+    def _should_store_memory_candidate(candidate: MemoryCandidate) -> bool:
+        if candidate.action != "upsert":
+            return False
+        if candidate.confidence < 0.35:
+            return False
+        lowered = candidate.content.lower()
+        sensitive_markers = (
+            "api key",
+            "token",
+            "password",
+            "cookie",
+            "secret",
+            "access_key",
+            "authorization:",
+        )
+        if any(marker in lowered for marker in sensitive_markers):
+            return False
+        if is_likely_volatile_memory(candidate.content, candidate.metadata):
+            return False
+        return True
+
+    @staticmethod
+    def _emit_runtime_event(
+        runtime_events: list[dict[str, Any]],
+        event_callback: RuntimeEventCallback | None,
+        event: dict[str, Any],
+    ) -> dict[str, Any]:
+        runtime_events.append(event)
+        if event_callback is not None:
+            event_callback(event)
+        return event
 
     def _compact_session(
         self,

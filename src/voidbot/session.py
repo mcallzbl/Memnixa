@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -66,6 +67,25 @@ class UserIdentityBinding:
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: str | None = None
     updated_at: str | None = None
+
+
+@dataclass(slots=True)
+class MemoryItemRecord:
+    """Stored long-term memory item."""
+
+    id: int
+    scope_type: str
+    scope_id: str
+    memory_type: str
+    content: str
+    conflict_key: str | None = None
+    source_session_id: str | None = None
+    source_message_id: str | None = None
+    confidence: float = 0.0
+    metadata: dict[str, Any] = field(default_factory=dict)
+    created_at: str | None = None
+    updated_at: str | None = None
+    last_recalled_at: str | None = None
 
 
 @dataclass(slots=True)
@@ -171,6 +191,90 @@ class SessionStore:
                     ON session_compactions (session_id, id)
                     """
                 )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS memory_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        scope_type TEXT NOT NULL,
+                        scope_id TEXT NOT NULL,
+                        memory_type TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        conflict_key TEXT,
+                        source_session_id TEXT,
+                        source_message_id TEXT,
+                        confidence REAL NOT NULL DEFAULT 0,
+                        metadata_json TEXT NOT NULL DEFAULT '{}',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        last_recalled_at TEXT
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_items_conflict
+                    ON memory_items (scope_type, scope_id, memory_type, conflict_key)
+                    WHERE conflict_key IS NOT NULL
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_memory_items_scope
+                    ON memory_items (scope_type, scope_id, memory_type, updated_at)
+                    """
+                )
+                try:
+                    connection.execute(
+                        """
+                        CREATE VIRTUAL TABLE IF NOT EXISTS memory_items_fts
+                        USING fts5(
+                            content,
+                            content='memory_items',
+                            content_rowid='id',
+                            tokenize='unicode61'
+                        )
+                        """
+                    )
+                    connection.execute(
+                        """
+                        CREATE TRIGGER IF NOT EXISTS memory_items_ai
+                        AFTER INSERT ON memory_items
+                        BEGIN
+                            INSERT INTO memory_items_fts(rowid, content)
+                            VALUES (new.id, new.content);
+                        END
+                        """
+                    )
+                    connection.execute(
+                        """
+                        CREATE TRIGGER IF NOT EXISTS memory_items_ad
+                        AFTER DELETE ON memory_items
+                        BEGIN
+                            INSERT INTO memory_items_fts(memory_items_fts, rowid, content)
+                            VALUES ('delete', old.id, old.content);
+                        END
+                        """
+                    )
+                    connection.execute(
+                        """
+                        CREATE TRIGGER IF NOT EXISTS memory_items_au
+                        AFTER UPDATE ON memory_items
+                        BEGIN
+                            INSERT INTO memory_items_fts(memory_items_fts, rowid, content)
+                            VALUES ('delete', old.id, old.content);
+                            INSERT INTO memory_items_fts(rowid, content)
+                            VALUES (new.id, new.content);
+                        END
+                        """
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO memory_items_fts(memory_items_fts)
+                        VALUES ('rebuild')
+                        """
+                    )
+                except sqlite3.OperationalError:
+                    pass
                 connection.commit()
 
     def ensure_session(
@@ -888,6 +992,350 @@ class SessionStore:
             )
         return messages
 
+    def upsert_memory_item(
+        self,
+        *,
+        existing_id: int | None = None,
+        scope_type: str,
+        scope_id: str,
+        memory_type: str,
+        content: str,
+        conflict_key: str | None = None,
+        source_session_id: str | None = None,
+        source_message_id: str | None = None,
+        confidence: float = 0.0,
+        metadata: dict[str, Any] | None = None,
+    ) -> MemoryItemRecord:
+        """Insert or update one long-term memory item."""
+        normalized_scope_type = scope_type.strip().lower()
+        normalized_scope_id = scope_id.strip()
+        normalized_memory_type = memory_type.strip().lower()
+        normalized_content = content.strip()
+        normalized_conflict_key = (
+            conflict_key.strip().lower() if conflict_key and conflict_key.strip() else None
+        )
+        if not normalized_scope_type:
+            raise ValueError("scope_type is required")
+        if not normalized_scope_id:
+            raise ValueError("scope_id is required")
+        if not normalized_memory_type:
+            raise ValueError("memory_type is required")
+        if not normalized_content:
+            raise ValueError("content is required")
+
+        now = _utc_now()
+        with self._lock:
+            with closing(self._connect()) as connection:
+                resolved_existing_id = int(existing_id) if existing_id and int(existing_id) > 0 else None
+                existing_conflict_key = normalized_conflict_key
+                if resolved_existing_id is None and normalized_conflict_key:
+                    row = connection.execute(
+                        """
+                        SELECT id
+                        FROM memory_items
+                        WHERE scope_type = ?
+                          AND scope_id = ?
+                          AND memory_type = ?
+                          AND conflict_key = ?
+                        LIMIT 1
+                        """,
+                        (
+                            normalized_scope_type,
+                            normalized_scope_id,
+                            normalized_memory_type,
+                            normalized_conflict_key,
+                        ),
+                    ).fetchone()
+                    if row is not None:
+                        resolved_existing_id = int(row["id"])
+                if resolved_existing_id is not None and existing_conflict_key is None:
+                    row = connection.execute(
+                        """
+                        SELECT conflict_key
+                        FROM memory_items
+                        WHERE id = ?
+                        LIMIT 1
+                        """,
+                        (resolved_existing_id,),
+                    ).fetchone()
+                    if row is not None and row["conflict_key"]:
+                        existing_conflict_key = str(row["conflict_key"])
+                if resolved_existing_id is None:
+                    cursor = connection.execute(
+                        """
+                        INSERT INTO memory_items (
+                            scope_type,
+                            scope_id,
+                            memory_type,
+                            content,
+                            conflict_key,
+                            source_session_id,
+                            source_message_id,
+                            confidence,
+                            metadata_json,
+                            created_at,
+                            updated_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            normalized_scope_type,
+                            normalized_scope_id,
+                            normalized_memory_type,
+                            normalized_content,
+                            existing_conflict_key,
+                            source_session_id,
+                            source_message_id,
+                            float(confidence),
+                            json.dumps(metadata or {}, ensure_ascii=False),
+                            now,
+                            now,
+                        ),
+                    )
+                    record_id = int(cursor.lastrowid)
+                else:
+                    connection.execute(
+                        """
+                        UPDATE memory_items
+                        SET
+                            scope_type = ?,
+                            scope_id = ?,
+                            memory_type = ?,
+                            content = ?,
+                            conflict_key = ?,
+                            source_session_id = ?,
+                            source_message_id = ?,
+                            confidence = ?,
+                            metadata_json = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            normalized_scope_type,
+                            normalized_scope_id,
+                            normalized_memory_type,
+                            normalized_content,
+                            existing_conflict_key,
+                            source_session_id,
+                            source_message_id,
+                            float(confidence),
+                            json.dumps(metadata or {}, ensure_ascii=False),
+                            now,
+                            resolved_existing_id,
+                        ),
+                    )
+                    record_id = resolved_existing_id
+                connection.commit()
+        record = self.get_memory_item(record_id)
+        if record is None:
+            raise RuntimeError("memory item was not persisted")
+        return record
+
+    def get_memory_item(self, memory_id: int) -> MemoryItemRecord | None:
+        """Load one memory item by id."""
+        with self._lock:
+            with closing(self._connect()) as connection:
+                row = connection.execute(
+                    """
+                    SELECT
+                        id,
+                        scope_type,
+                        scope_id,
+                        memory_type,
+                        content,
+                        conflict_key,
+                        source_session_id,
+                        source_message_id,
+                        confidence,
+                        metadata_json,
+                        created_at,
+                        updated_at,
+                        last_recalled_at
+                    FROM memory_items
+                    WHERE id = ?
+                    """,
+                    (memory_id,),
+                ).fetchone()
+        return self._row_to_memory_item(row)
+
+    def list_memory_items(
+        self,
+        *,
+        scopes: list[tuple[str, str]] | None = None,
+        memory_types: list[str] | None = None,
+        limit: int | None = 20,
+    ) -> list[MemoryItemRecord]:
+        """List memory items ordered by freshness."""
+        query = """
+            SELECT
+                id,
+                scope_type,
+                scope_id,
+                memory_type,
+                content,
+                conflict_key,
+                source_session_id,
+                source_message_id,
+                confidence,
+                metadata_json,
+                created_at,
+                updated_at,
+                last_recalled_at
+            FROM memory_items
+        """
+        clauses: list[str] = []
+        params: list[Any] = []
+        scope_clause, scope_params = self._build_scope_clause(scopes)
+        if scope_clause:
+            clauses.append(scope_clause)
+            params.extend(scope_params)
+        if memory_types:
+            placeholders = ", ".join("?" for _ in memory_types)
+            clauses.append(f"memory_type IN ({placeholders})")
+            params.extend(item.strip().lower() for item in memory_types if item.strip())
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY updated_at DESC, id DESC"
+        if limit is not None:
+            query += " LIMIT ?"
+            params.append(max(1, limit))
+        with self._lock:
+            with closing(self._connect()) as connection:
+                rows = connection.execute(query, params).fetchall()
+        return [
+            item
+            for item in (self._row_to_memory_item(row) for row in rows)
+            if item is not None
+        ]
+
+    def export_memory_items(
+        self,
+        *,
+        scopes: list[tuple[str, str]] | None = None,
+        memory_types: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Return a JSON-serializable export of all matching memory items."""
+        items = self.list_memory_items(
+            scopes=scopes,
+            memory_types=memory_types,
+            limit=None,
+        )
+        return {
+            "database_path": str(self.path),
+            "memory_count": len(items),
+            "memory_items": [
+                {
+                    "id": item.id,
+                    "scope_type": item.scope_type,
+                    "scope_id": item.scope_id,
+                    "memory_type": item.memory_type,
+                    "content": item.content,
+                    "conflict_key": item.conflict_key,
+                    "source_session_id": item.source_session_id,
+                    "source_message_id": item.source_message_id,
+                    "confidence": item.confidence,
+                    "metadata": item.metadata,
+                    "created_at": item.created_at,
+                    "updated_at": item.updated_at,
+                    "last_recalled_at": item.last_recalled_at,
+                }
+                for item in items
+            ],
+        }
+
+    def search_memory(
+        self,
+        query: str,
+        *,
+        scopes: list[tuple[str, str]] | None = None,
+        limit: int = 5,
+        mark_recalled: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Search memory items with FTS5 and scope filtering."""
+        normalized_query = self._build_memory_match_query(query)
+        if not normalized_query:
+            return []
+        scope_clause, scope_params = self._build_scope_clause(scopes, table_alias="m")
+        sql = """
+            SELECT
+                m.id,
+                m.scope_type,
+                m.scope_id,
+                m.memory_type,
+                m.content,
+                m.conflict_key,
+                m.source_session_id,
+                m.source_message_id,
+                m.confidence,
+                m.metadata_json,
+                m.created_at,
+                m.updated_at,
+                m.last_recalled_at,
+                bm25(memory_items_fts) AS rank
+            FROM memory_items_fts
+            JOIN memory_items AS m ON m.id = memory_items_fts.rowid
+            WHERE memory_items_fts MATCH ?
+        """
+        params: list[Any] = [normalized_query]
+        if scope_clause:
+            sql += f" AND {scope_clause}"
+            params.extend(scope_params)
+        sql += " ORDER BY rank ASC, m.updated_at DESC, m.id DESC LIMIT ?"
+        params.append(max(1, limit))
+        try:
+            with self._lock:
+                with closing(self._connect()) as connection:
+                    rows = connection.execute(sql, params).fetchall()
+        except sqlite3.OperationalError:
+            return self._search_memory_fallback(
+                query,
+                scopes=scopes,
+                limit=limit,
+                mark_recalled=mark_recalled,
+            )
+        items: list[dict[str, Any]] = []
+        ids: list[int] = []
+        for row in rows:
+            record = self._row_to_memory_item(row)
+            if record is None:
+                continue
+            ids.append(record.id)
+            items.append(
+                {
+                    "id": record.id,
+                    "scope_type": record.scope_type,
+                    "scope_id": record.scope_id,
+                    "memory_type": record.memory_type,
+                    "content": record.content,
+                    "confidence": record.confidence,
+                    "metadata": record.metadata,
+                    "updated_at": record.updated_at,
+                    "score": float(row["rank"]) * -1.0,
+                }
+            )
+        if ids and mark_recalled:
+            self.mark_memory_recalled(ids)
+        return items
+
+    def mark_memory_recalled(self, memory_ids: list[int]) -> None:
+        """Mark memory items as recently recalled."""
+        normalized_ids = sorted({int(item) for item in memory_ids if int(item) > 0})
+        if not normalized_ids:
+            return
+        placeholders = ", ".join("?" for _ in normalized_ids)
+        now = _utc_now()
+        with self._lock:
+            with closing(self._connect()) as connection:
+                connection.execute(
+                    f"""
+                    UPDATE memory_items
+                    SET last_recalled_at = ?
+                    WHERE id IN ({placeholders})
+                    """,
+                    [now, *normalized_ids],
+                )
+                connection.commit()
+
     def dump_data(
         self,
         *,
@@ -905,6 +1353,24 @@ class SessionStore:
             "identities": self.list_identities(),
             "messages": self.list_messages(session_id=session_id, limit=limit),
             "compactions": self.list_compactions(session_id=session_id),
+            "memory_items": [
+                {
+                    "id": item.id,
+                    "scope_type": item.scope_type,
+                    "scope_id": item.scope_id,
+                    "memory_type": item.memory_type,
+                    "content": item.content,
+                    "conflict_key": item.conflict_key,
+                    "source_session_id": item.source_session_id,
+                    "source_message_id": item.source_message_id,
+                    "confidence": item.confidence,
+                    "metadata": item.metadata,
+                    "created_at": item.created_at,
+                    "updated_at": item.updated_at,
+                    "last_recalled_at": item.last_recalled_at,
+                }
+                for item in self.list_memory_items(limit=limit or 100)
+            ],
         }
 
     def list_compactions(
@@ -984,3 +1450,131 @@ class SessionStore:
             return int(value)
         except (TypeError, ValueError):
             return None
+
+    @staticmethod
+    def _build_memory_match_query(query: str) -> str:
+        stripped_query = query.strip().lower()
+        tokens = [token.strip() for token in re.findall(r"[\w\-/.:]+", stripped_query)]
+        unique_tokens: list[str] = []
+        seen: set[str] = set()
+        for token in tokens:
+            if len(token) < 2 or token in seen:
+                continue
+            seen.add(token)
+            unique_tokens.append(token)
+        if unique_tokens:
+            return " OR ".join(unique_tokens[:8])
+        return stripped_query
+
+    @staticmethod
+    def _build_scope_clause(
+        scopes: list[tuple[str, str]] | None,
+        *,
+        table_alias: str = "",
+    ) -> tuple[str, list[Any]]:
+        normalized = [
+            (scope_type.strip().lower(), scope_id.strip())
+            for scope_type, scope_id in (scopes or [])
+            if scope_type.strip() and scope_id.strip()
+        ]
+        if not normalized:
+            return "", []
+        prefix = f"{table_alias}." if table_alias else ""
+        clauses = [
+            f"({prefix}scope_type = ? AND {prefix}scope_id = ?)"
+            for _ in normalized
+        ]
+        params: list[Any] = []
+        for scope_type, scope_id in normalized:
+            params.extend([scope_type, scope_id])
+        return "(" + " OR ".join(clauses) + ")", params
+
+    def _search_memory_fallback(
+        self,
+        query: str,
+        *,
+        scopes: list[tuple[str, str]] | None = None,
+        limit: int,
+        mark_recalled: bool = True,
+    ) -> list[dict[str, Any]]:
+        like_value = f"%{query.strip()}%"
+        sql = """
+            SELECT
+                id,
+                scope_type,
+                scope_id,
+                memory_type,
+                content,
+                conflict_key,
+                source_session_id,
+                source_message_id,
+                confidence,
+                metadata_json,
+                created_at,
+                updated_at,
+                last_recalled_at
+            FROM memory_items
+            WHERE content LIKE ?
+        """
+        params: list[Any] = [like_value]
+        scope_clause, scope_params = self._build_scope_clause(scopes)
+        if scope_clause:
+            sql += f" AND {scope_clause}"
+            params.extend(scope_params)
+        sql += " ORDER BY updated_at DESC, id DESC LIMIT ?"
+        params.append(max(1, limit))
+        with self._lock:
+            with closing(self._connect()) as connection:
+                rows = connection.execute(sql, params).fetchall()
+        items: list[dict[str, Any]] = []
+        ids: list[int] = []
+        for row in rows:
+            record = self._row_to_memory_item(row)
+            if record is None:
+                continue
+            ids.append(record.id)
+            items.append(
+                {
+                    "id": record.id,
+                    "scope_type": record.scope_type,
+                    "scope_id": record.scope_id,
+                    "memory_type": record.memory_type,
+                    "content": record.content,
+                    "confidence": record.confidence,
+                    "metadata": record.metadata,
+                    "updated_at": record.updated_at,
+                    "score": record.confidence,
+                }
+            )
+        if ids and mark_recalled:
+            self.mark_memory_recalled(ids)
+        return items
+
+    @staticmethod
+    def _row_to_memory_item(row: sqlite3.Row | None) -> MemoryItemRecord | None:
+        if row is None:
+            return None
+        metadata = json.loads(row["metadata_json"] or "{}")
+        if not isinstance(metadata, dict):
+            metadata = {}
+        return MemoryItemRecord(
+            id=int(row["id"]),
+            scope_type=str(row["scope_type"]),
+            scope_id=str(row["scope_id"]),
+            memory_type=str(row["memory_type"]),
+            content=str(row["content"]),
+            conflict_key=str(row["conflict_key"]) if row["conflict_key"] else None,
+            source_session_id=(
+                str(row["source_session_id"]) if row["source_session_id"] else None
+            ),
+            source_message_id=(
+                str(row["source_message_id"]) if row["source_message_id"] else None
+            ),
+            confidence=float(row["confidence"] or 0.0),
+            metadata=metadata,
+            created_at=str(row["created_at"]) if row["created_at"] else None,
+            updated_at=str(row["updated_at"]) if row["updated_at"] else None,
+            last_recalled_at=(
+                str(row["last_recalled_at"]) if row["last_recalled_at"] else None
+            ),
+        )

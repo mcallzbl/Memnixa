@@ -23,7 +23,7 @@ class FakeRuntime:
         self.calls: list[str] = []
         self.session = SessionStore(self.config.storage_path)
 
-    def run_turn(self, inbound) -> RunTurnResult:
+    def run_turn(self, inbound, *, event_callback=None) -> RunTurnResult:
         self.calls.append(inbound.session_id)
         return RunTurnResult(reply=f"echo:{inbound.body_for_agent}", iterations=1)
 

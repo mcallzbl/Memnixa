@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import urllib.error
 import urllib.request
 import uuid
@@ -61,6 +62,11 @@ class OpenAICompatibleProvider(LLMProvider):
             )
         except urllib.error.URLError as exc:
             return LLMResponse(content=f"Network error: {exc}", finish_reason="error")
+        except (TimeoutError, socket.timeout):
+            return LLMResponse(
+                content=f"Network timeout after {self.timeout}s",
+                finish_reason="error",
+            )
 
         return self._parse_response(raw)
 

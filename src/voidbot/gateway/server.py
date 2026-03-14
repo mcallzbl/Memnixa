@@ -99,6 +99,12 @@ class GatewayApplication:
             "model_name": result.model_name,
         }
 
+    def export_memory(self) -> dict[str, Any]:
+        """Export all stored long-term memory items."""
+        payload = self.runtime.session.export_memory_items()
+        payload["ok"] = True
+        return payload
+
     def shutdown(self) -> None:
         """Release queue workers owned by the gateway application."""
         if self.channel_manager:
@@ -116,6 +122,9 @@ def create_gateway_handler(
         def do_GET(self) -> None:  # noqa: N802
             if self.path == "/health":
                 self._send_json(200, application.health())
+                return
+            if self.path == "/v1/memory/export":
+                self._send_json(200, application.export_memory())
                 return
             self._send_json(404, {"ok": False, "error": "not found"})
 
