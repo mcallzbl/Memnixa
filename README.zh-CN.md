@@ -1,12 +1,14 @@
 # Memnixa 中文文档
 
-[返回文档入口](README.md) | [English Version](README.en.md) | [架构文档](docs/architecture.zh-CN.md)
+[English Version](README.md)  | [架构文档](docs/architecture.zh-CN.md)
 
 ## 项目简介
 
 Memnixa 是一个 Python 智能体
 
 支持 CLI、gateway、SQLite 持久化、多模型配置与会话级切换
+
+这个项目目前主要为自用，同时整理到了可安装、可部署的程度。
 
 ## 当前能力
 

@@ -1,6 +1,6 @@
 # Memnixa Architecture
 
-[Back to Index](../README.md) | [Project Overview](../README.en.md) | [中文版本](architecture.zh-CN.md)
+[Back to Index](../README.md)  | [中文版本](architecture.zh-CN.md)
 
 ## Design Goals
 
