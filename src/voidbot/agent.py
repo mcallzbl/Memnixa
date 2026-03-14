@@ -34,8 +34,10 @@ from voidbot.providers.manager import ProviderManager
 from voidbot.providers.registry import get_provider_spec
 from voidbot.runtime_env import detect_runtime_execution
 from voidbot.session import SessionState, SessionStore
+from voidbot.skills import SkillEntry, build_skills_prompt, discover_skills
 from voidbot.tools.base import ToolRegistry
 from voidbot.tools.memory import GetMemoryTool, SearchMemoryTool
+from voidbot.tools.skills import ListSkillsTool, ReadSkillTool
 
 LOGGER = logging.getLogger(__name__)
 RuntimeEventCallback = Callable[[dict[str, Any]], None]
@@ -47,6 +49,7 @@ class PreparedContext:
 
     messages: list[dict[str, Any]]
     provider_summary: str
+    skills_prompt: str | None
     limits: ContextWindowResolution
     estimated_prompt_tokens: int
 
@@ -98,7 +101,9 @@ class AgentRuntime:
             f"{provider_description['label']} / "
             f"{provider_description['model']}"
         )
-        turn_tools = self._build_turn_tools(inbound)
+        skill_entries = discover_skills(self.config.workspace)
+        skills_prompt = build_skills_prompt(skill_entries)
+        turn_tools = self._build_turn_tools(inbound, skill_entries=skill_entries)
         tool_summaries = turn_tools.summaries()
         provider = self.providers.build(active_provider_id)
         prepared = self._prepare_context(
@@ -106,6 +111,7 @@ class AgentRuntime:
             provider_id=active_provider_id,
             provider=provider,
             provider_summary=provider_summary,
+            skills_prompt=skills_prompt,
             limits=limits,
             tool_summaries=tool_summaries,
             tools=turn_tools,
@@ -175,6 +181,7 @@ class AgentRuntime:
                     messages = self._rebuild_messages(
                         inbound=inbound,
                         provider_summary=prepared.provider_summary,
+                        skills_prompt=prepared.skills_prompt,
                         tool_summaries=tool_summaries,
                     )
                     continue
@@ -303,6 +310,7 @@ class AgentRuntime:
         provider_id: str,
         provider: Any,
         provider_summary: str,
+        skills_prompt: str | None,
         limits: ContextWindowResolution,
         tool_summaries: list[str],
         tools: ToolRegistry,
@@ -311,6 +319,7 @@ class AgentRuntime:
         messages = self._rebuild_messages(
             inbound=inbound,
             provider_summary=provider_summary,
+            skills_prompt=skills_prompt,
             tool_summaries=tool_summaries,
         )
         estimated_tokens = self._estimate_prompt_tokens(
@@ -343,6 +352,7 @@ class AgentRuntime:
             messages = self._rebuild_messages(
                 inbound=inbound,
                 provider_summary=provider_summary,
+                skills_prompt=skills_prompt,
                 tool_summaries=tool_summaries,
             )
             estimated_tokens = self._estimate_prompt_tokens(
@@ -359,12 +369,21 @@ class AgentRuntime:
         return PreparedContext(
             messages=messages,
             provider_summary=provider_summary,
+            skills_prompt=skills_prompt,
             limits=limits,
             estimated_prompt_tokens=estimated_tokens,
         )
 
-    def _build_turn_tools(self, inbound: InboundMessageContext) -> ToolRegistry:
+    def _build_turn_tools(
+        self,
+        inbound: InboundMessageContext,
+        *,
+        skill_entries: list[SkillEntry],
+    ) -> ToolRegistry:
         registry = self.tools.copy()
+        if skill_entries:
+            registry.register(ListSkillsTool(skill_entries))
+            registry.register(ReadSkillTool(skill_entries))
         if self.config.memory.enabled:
             registry.register(
                 SearchMemoryTool(
@@ -381,6 +400,7 @@ class AgentRuntime:
         *,
         inbound: InboundMessageContext,
         provider_summary: str,
+        skills_prompt: str | None,
         tool_summaries: list[str],
     ) -> list[dict[str, Any]]:
         history = self.session.load_active_history(session_id=inbound.session_id)
@@ -393,6 +413,7 @@ class AgentRuntime:
             provider_summary,
             compaction_summary=compaction_summary,
             memory_context=memory_context,
+            skills_prompt=skills_prompt,
         )
 
     def _build_memory_context(self, inbound: InboundMessageContext) -> str | None:

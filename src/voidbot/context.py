@@ -47,6 +47,7 @@ class ContextBuilder:
         provider_summary: str,
         compaction_summary: str | None = None,
         memory_context: str | None = None,
+        skills_prompt: str | None = None,
     ) -> list[dict]:
         """Build a chat completion message array."""
         messages: list[dict] = [
@@ -56,6 +57,7 @@ class ContextBuilder:
                     inbound=inbound,
                     tool_summaries=tool_summaries,
                     provider_summary=provider_summary,
+                    skills_prompt=skills_prompt,
                 ),
             }
         ]
@@ -83,6 +85,7 @@ class ContextBuilder:
         inbound: InboundMessageContext,
         tool_summaries: list[str],
         provider_summary: str,
+        skills_prompt: str | None = None,
     ) -> str:
         base_prompt = self.config.system_prompt or (
             "You are VoidBot, a practical coding agent.\n"
@@ -96,7 +99,11 @@ class ContextBuilder:
             tool_summaries=tool_summaries,
             provider_summary=provider_summary,
         )
-        return f"{CORE_SAFETY_RULES}\n\n{base_prompt.strip()}\n\n{runtime_block}"
+        sections = [CORE_SAFETY_RULES, base_prompt.strip()]
+        if skills_prompt:
+            sections.append(skills_prompt.strip())
+        sections.append(runtime_block)
+        return "\n\n".join(item for item in sections if item)
 
     def _build_runtime_block(
         self,

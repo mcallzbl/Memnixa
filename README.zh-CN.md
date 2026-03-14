@@ -17,6 +17,7 @@ VoidBot 是一个 Python 智能体
 - gateway 可同时接收 HTTP、飞书、QQ
 - 使用 SQLite 存储 session、消息和 session 元数据
 - 支持配置多个 provider，并按 session 动态切换模型
+- 支持 OpenClaw 风格的本地 Skills 发现与按需读取
 - 支持渠道身份归一，本地 CLI 固定视为主人
 - 已绑定到主人的直聊消息可与本地 `main` 会话共享上下文
 
@@ -360,6 +361,42 @@ GET /v1/memory/export
 像 API Key、密码、Cookie、Token 这类敏感信息会被过滤，不应该进入长期记忆。
 
 其中 `self_model` 会写入固定作用域 `self:voidbot`，用于保存智能体自己的长期身份、角色、能力边界和行为契约。这类记忆会跨用户、跨 session、跨当前工作区上下文生效。
+
+## Skills
+
+VoidBot 现在支持一版 OpenClaw 风格的本地 Skills 能力。
+
+设计方式：
+
+- 运行时会发现本地 skill 目录中的 `SKILL.md`
+- 系统提示只会注入可用 skill 清单，不会默认把所有 skill 内容塞进上下文
+- 模型需要时再调用 `skill_read` 按需读取某个 skill
+- 也可以先调用 `skill_list` 看当前有哪些可用 skills
+
+当前支持的发现路径，按优先级从高到低：
+
+- `<workspace>/skills`
+- `<workspace>/.agents/skills`
+- `~/.agents/skills`
+- `~/.voidbot/skills`
+
+每个 skill 目录至少需要一个 `SKILL.md`，推荐使用 AgentSkills 风格的 frontmatter：
+
+```md
+---
+name: release-checklist
+description: Use when preparing a release checklist or release notes.
+---
+
+# Release Checklist
+
+Always confirm version, changelog, and tests.
+```
+
+运行时提供的 skill 工具：
+
+- `skill_list`：列出当前可用的 skills
+- `skill_read`：读取选中 skill 的 `SKILL.md` 或同目录参考文件
 
 ## 身份绑定
 

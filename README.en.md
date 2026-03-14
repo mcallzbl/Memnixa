@@ -19,6 +19,7 @@ VoidBot is a Python agent runtime built around three ideas:
 - Let the gateway receive HTTP, Feishu, and QQ traffic
 - Store sessions, messages, and session metadata in SQLite
 - Configure multiple providers and switch models per session
+- Support OpenClaw-style local skills discovery and on-demand loading
 - Support canonical identity binding, with local CLI always treated as the owner
 - Let owner-bound direct messages share context with the local `main` session
 
@@ -363,6 +364,42 @@ The extractor is expected to produce durable facts such as:
 Sensitive data such as API keys, passwords, cookies, and tokens are filtered and should not be stored as memory items.
 
 The `self_model` type is stored under the fixed scope `self:voidbot`. Use it for the agent's stable identity, role, capability boundaries, and long-lived behavior contract. It applies across users, sessions, and workspaces.
+
+## Skills
+
+VoidBot now supports a first-pass OpenClaw-style local skills system.
+
+Design:
+
+- The runtime discovers local skill directories containing `SKILL.md`
+- The system prompt includes only the available skill list, not every skill body
+- The model reads a selected skill on demand through `skill_read`
+- The model can inspect what is available with `skill_list`
+
+Currently supported discovery roots, from highest to lowest precedence:
+
+- `<workspace>/skills`
+- `<workspace>/.agents/skills`
+- `~/.agents/skills`
+- `~/.voidbot/skills`
+
+Each skill directory should contain at least one `SKILL.md`. AgentSkills-style frontmatter is recommended:
+
+```md
+---
+name: release-checklist
+description: Use when preparing a release checklist or release notes.
+---
+
+# Release Checklist
+
+Always confirm version, changelog, and tests.
+```
+
+Runtime skill tools:
+
+- `skill_list`: list the currently available skills
+- `skill_read`: read the chosen skill's `SKILL.md` or another bundled reference file
 
 ## Identity Binding
 

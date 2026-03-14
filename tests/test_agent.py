@@ -449,6 +449,35 @@ class AgentRuntimeTests(unittest.TestCase):
         injected_memory = providers.last_messages[1]["content"]
         self.assertIn("VoidBot serves as the owner's coding assistant", injected_memory)
 
+    def test_skill_prompt_and_tools_are_available_when_workspace_skills_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            skill_dir = workspace / "skills" / "release-checklist"
+            skill_dir.mkdir(parents=True, exist_ok=True)
+            (skill_dir / "SKILL.md").write_text(
+                "---\n"
+                "name: release-checklist\n"
+                "description: Use when preparing a release checklist or release notes.\n"
+                "---\n\n"
+                "# Release Checklist\n"
+                "Always confirm version, changelog, and tests.\n",
+                encoding="utf-8",
+            )
+            runtime = self._make_runtime(workspace)
+            inbound = InboundMessageContext(
+                session_id="main",
+                raw_body="Prepare a release checklist",
+                body_for_agent="Prepare a release checklist",
+            )
+
+            runtime.run_turn(inbound)
+
+        system_prompt = runtime.providers.last_messages[0]["content"]
+        self.assertIn("## Skills", system_prompt)
+        self.assertIn("<skill_id>release-checklist</skill_id>", system_prompt)
+        self.assertIn("skill_list:", system_prompt)
+        self.assertIn("skill_read:", system_prompt)
+
     def test_memory_extraction_persists_candidates_with_extractor_provider(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
