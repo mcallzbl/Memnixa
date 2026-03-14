@@ -23,17 +23,31 @@ Memnixa 是一个 Python 智能体
 
 ## 安装
 
+使用 `uv` 从 PyPI 直接安装：
+
 ```bash
-uv tool install --editable .
+uv tool install memnixa
 ```
 
-安装完成后，可以直接使用：
+或者使用 `pipx` 安装：
+
+```bash
+pipx install memnixa
+```
+
+安装完成后，可以直接使用 `memnixa` 命令：
 
 ```bash
 memnixa --help
 ```
 
-也可以使用 `Makefile`：
+如果你要在本地开发这个项目，再使用源码安装：
+
+```bash
+uv tool install --editable .
+```
+
+本地开发时也可以使用 `Makefile`：
 
 ```bash
 make help
@@ -57,7 +71,7 @@ memnixa config path
 memnixa config open
 ```
 
-3. 安装后添加一个模型
+3. 安装好包后添加一个模型
 
 最直接的方式是使用内置命令追加一个 provider 配置，而不是手动编辑 JSON。
 
@@ -224,6 +238,9 @@ memnixa data export-memory
 - `channels.qq.enabled`
 - `channels.qq.app_id`
 - `channels.qq.secret`
+
+飞书配置可直接参考 OpenClaw 官方文档：
+<https://docs.openclaw.ai/channels/feishu>
 
 ## 动态切换模型
 

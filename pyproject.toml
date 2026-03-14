@@ -2,7 +2,7 @@
 name = "memnixa"
 version = "0.1.0"
 description = "A minimal Python agent runtime with gateway and provider compatibility."
-readme = "README.md"
+readme = "README.en.md"
 requires-python = ">=3.11"
 authors = [
   { name = "mcallzbl" }
@@ -21,12 +21,19 @@ memnixa = "memnixa.gateway.cli:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[[tool.uv.index]]
+name = "testpypi"
+url = "https://test.pypi.org/simple/"
+publish-url = "https://test.pypi.org/legacy/"
+explicit = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/memnixa"]
 
 [tool.hatch.build.targets.sdist]
 include = [
   "README.md",
+  "README.en.md",
   "src/memnixa",
   "tests",
   "config.example.json",

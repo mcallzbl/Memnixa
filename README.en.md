@@ -25,17 +25,31 @@ Memnixa is a Python agent runtime built around three ideas:
 
 ## Installation
 
+Install from PyPI with `uv`:
+
 ```bash
-uv tool install --editable .
+uv tool install memnixa
 ```
 
-After installation:
+Or install with `pipx`:
+
+```bash
+pipx install memnixa
+```
+
+After installation, the `memnixa` command is available directly:
 
 ```bash
 memnixa --help
 ```
 
-You can also use the `Makefile` shortcuts:
+If you want to work on the project locally, install from source instead:
+
+```bash
+uv tool install --editable .
+```
+
+You can also use the local development `Makefile` shortcuts:
 
 ```bash
 make help
@@ -59,7 +73,7 @@ memnixa config path
 memnixa config open
 ```
 
-3. Add a model after installation
+3. Add a model after installing the package
 
 The easiest path is to append one provider profile with the built-in command instead of editing JSON by hand.
 
@@ -226,6 +240,9 @@ Channel fields:
 - `channels.qq.enabled`
 - `channels.qq.app_id`
 - `channels.qq.secret`
+
+For Feishu setup details, see the OpenClaw documentation:
+<https://docs.openclaw.ai/channels/feishu>
 
 ## Dynamic Model Switching
 
